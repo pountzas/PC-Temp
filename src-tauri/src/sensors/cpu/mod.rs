@@ -35,6 +35,8 @@ pub struct RealCpuSource {
     lhm_respawn_countdown: u32,
     #[cfg(test)]
     test_lhm_respawn_queue: std::cell::RefCell<Vec<Box<dyn LhmReader>>>,
+    #[cfg(test)]
+    test_sysinfo_brand: Option<String>,
 }
 
 impl RealCpuSource {
@@ -61,7 +63,20 @@ impl RealCpuSource {
             lhm_respawn_countdown: 0,
             #[cfg(test)]
             test_lhm_respawn_queue: std::cell::RefCell::new(Vec::new()),
+            #[cfg(test)]
+            test_sysinfo_brand: None,
         }
+    }
+
+    #[cfg(test)]
+    fn with_test_sysinfo_brand(mut self, brand: impl Into<String>) -> Self {
+        self.test_sysinfo_brand = Some(brand.into());
+        self
+    }
+
+    #[cfg(test)]
+    fn has_lhm_reader(&self) -> bool {
+        self.lhm.is_some()
     }
 
     #[cfg(test)]
@@ -87,8 +102,11 @@ impl RealCpuSource {
                 self.lhm_health.restart();
                 return;
             }
+            // Unit tests inject readers via the queue; never spawn a real sidecar here.
+            return;
         }
 
+        #[cfg(not(test))]
         if let Some(client) = LhmClient::try_spawn() {
             self.lhm = Some(Box::new(client));
             self.lhm_health.restart();
@@ -212,9 +230,10 @@ impl CpuSource for RealCpuSource {
             });
         }
 
-        let name = self
-            .cpu_name
-            .clone()
+        let name = self.cpu_name.clone();
+        #[cfg(test)]
+        let name = name.or_else(|| self.test_sysinfo_brand.clone());
+        let name = name
             .or_else(|| self.load_collector.brand())
             .unwrap_or_else(|| "CPU".to_string());
 
@@ -276,17 +295,21 @@ mod real_cpu_tests {
 
     #[test]
     fn without_sidecar_loads_still_populate_temps_none() {
-        let mut cpu = RealCpuSource::without_lhm_with_load(compact_load());
+        const INJECTED_BRAND: &str = "Injected Sysinfo CPU Brand";
+        let mut cpu = RealCpuSource::without_lhm_with_load(compact_load())
+            .with_test_sysinfo_brand(INJECTED_BRAND);
         let reading = cpu.read();
         let snap = &reading.snapshot;
-        assert!(
-            !snap.name.trim().is_empty() && snap.name != "CPU",
-            "expected a host CPU name, got {:?}",
-            snap.name
-        );
+        assert_eq!(snap.name, INJECTED_BRAND);
         assert!(snap.package_temp_c.is_none());
         assert_eq!(snap.load_pct, Some(34.0));
         assert_eq!(snap.cores[0].load_pct, Some(28.0));
+        for _ in 0..super::LHM_RESPAWN_POLL_INTERVAL + 2 {
+            assert!(!cpu.has_lhm_reader());
+            let _ = cpu.read();
+        }
+        assert_eq!(cpu.read().snapshot.name, INJECTED_BRAND);
+        assert!(!cpu.has_lhm_reader());
     }
 
     #[test]
