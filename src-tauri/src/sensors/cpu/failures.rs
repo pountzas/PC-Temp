@@ -121,15 +121,17 @@ mod tests {
     }
 
     #[test]
-    fn latched_tracker_ignores_later_successes() {
+    fn latched_tracker_recovers_on_later_success() {
         let mut tracker = FailureTracker::new();
         tracker.apply_reading(Some(1));
         tracker.apply_reading(None);
         tracker.apply_reading(None);
         tracker.apply_reading(None);
         assert!(tracker.is_latched());
-        assert_eq!(tracker.apply_reading(Some(99)), None);
-        assert_eq!(tracker.apply_reading(Some(100)), None);
+        assert_eq!(tracker.apply_reading(Some(99)), Some(99));
+        assert!(!tracker.is_latched());
+        assert_eq!(tracker.snapshot_value(), Some(99));
+        assert_eq!(tracker.apply_reading(Some(100)), Some(100));
     }
 
     #[test]
