@@ -68,6 +68,8 @@ pub fn run() {
             window::init(app.handle());
             tray::init(app);
 
+            let log_dir = app.path().app_log_dir().expect("app log dir");
+            sensors::cpu::init_measure_log(log_dir);
             let cpu = sensors::cpu::create();
             let gpu = sensors::gpu::create();
 

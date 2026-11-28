@@ -1,5 +1,6 @@
 mod failures;
 mod lhm_client;
+mod lhm_measure;
 mod load;
 
 use crate::ipc::types::{CpuCoreReading, CpuSnapshot, CpuThreadReading};
@@ -107,9 +108,15 @@ impl RealCpuSource {
         }
 
         #[cfg(not(test))]
-        if let Some(client) = LhmClient::try_spawn() {
-            self.lhm = Some(Box::new(client));
-            self.lhm_health.restart();
+        {
+            lhm_measure::write("lhm_respawn attempt");
+            if let Some(client) = LhmClient::try_spawn() {
+                self.lhm = Some(Box::new(client));
+                self.lhm_health.restart();
+                lhm_measure::write("lhm_respawn ok");
+            } else {
+                lhm_measure::write("lhm_respawn fail");
+            }
         }
     }
 
@@ -189,6 +196,7 @@ impl RealCpuSource {
                 self.ingest_lhm_failure();
                 self.lhm_health.apply_reading(None);
                 if self.lhm_health.is_latched() {
+                    lhm_measure::write("lhm_health latch");
                     self.lhm = None;
                     self.lhm_respawn_countdown = LHM_RESPAWN_POLL_INTERVAL;
                 }
@@ -250,6 +258,10 @@ impl CpuSource for RealCpuSource {
 
         CpuReading { snapshot }
     }
+}
+
+pub fn init_measure_log(log_dir: std::path::PathBuf) {
+    lhm_measure::init_log_dir(log_dir);
 }
 
 pub fn create() -> Box<dyn CpuSource> {

@@ -1,5 +1,6 @@
 //! Spawns and talks to the `lhm-reader` JSON-lines sidecar (HW-05).
 
+use super::lhm_measure;
 use crate::ipc::lhm_protocol::{parse_response, LhmReadCmd, LhmResponse};
 use crate::sensors::source::LhmCpuResponse;
 use std::io::{self, BufRead, BufReader, Write};
@@ -128,8 +129,12 @@ impl StdoutPump {
         Self { rx }
     }
 
-    fn drain_stale(&self) {
-        while self.rx.try_recv().is_ok() {}
+    fn drain_stale_count(&self) -> u32 {
+        let mut drained = 0u32;
+        while self.rx.try_recv().is_ok() {
+            drained = drained.saturating_add(1);
+        }
+        drained
     }
 
     #[cfg(test)]
@@ -144,11 +149,13 @@ impl StdoutPump {
         ready: bool,
         spawned_at: Instant,
         drain_stale: bool,
+        drained: &mut u32,
     ) -> Result<String, LhmClientError> {
         if drain_stale {
-            self.drain_stale();
+            *drained = drained.saturating_add(self.drain_stale_count());
         }
-        match self.rx.recv_timeout(timeout) {
+        let recv_start = Instant::now();
+        let result = match self.rx.recv_timeout(timeout) {
             Ok(Ok(line)) => Ok(line),
             Ok(Err(err)) => {
                 *broken = true;
@@ -166,7 +173,14 @@ impl StdoutPump {
                 *broken = true;
                 Err(LhmClientError::EmptyResponse)
             }
-        }
+        };
+        let recv_ms = recv_start.elapsed().as_millis();
+        log::debug!(
+            target: "lhm_measure",
+            "lhm_recv_line latency_ms={recv_ms} drained_total={}",
+            *drained
+        );
+        result
     }
 }
 
@@ -260,12 +274,44 @@ impl LhmChild {
     }
 
     fn request_read(&mut self) -> Result<LhmCpuResponse, LhmClientError> {
+        let poll_start = Instant::now();
+        let ready_at_start = self.ready;
+        let mut drained: u32 = 0;
+        let timeout = if self.ready {
+            READ_TIMEOUT
+        } else {
+            STARTUP_READ_TIMEOUT
+        };
+        let timeout_budget_ms = timeout.as_millis();
+
+        let result = self.request_read_inner(&mut drained, timeout);
+
+        let latency_ms = poll_start.elapsed().as_millis();
+        match &result {
+            Ok(_) => Self::log_poll(true, latency_ms, timeout_budget_ms, ready_at_start, drained, "none"),
+            Err(err) => Self::log_poll(
+                false,
+                latency_ms,
+                timeout_budget_ms,
+                ready_at_start,
+                drained,
+                Self::poll_err_label(err),
+            ),
+        }
+        result
+    }
+
+    fn request_read_inner(
+        &mut self,
+        drained: &mut u32,
+        timeout: Duration,
+    ) -> Result<LhmCpuResponse, LhmClientError> {
         if self.broken || self.child.try_wait().ok().flatten().is_some() {
             self.broken = true;
             return Err(LhmClientError::EmptyResponse);
         }
         if self.ready || self.discard_stale_after_startup_timeout {
-            self.stdout_pump.drain_stale();
+            *drained = drained.saturating_add(self.stdout_pump.drain_stale_count());
         }
         if self.discard_stale_after_startup_timeout {
             self.discard_stale_after_startup_timeout = false;
@@ -274,17 +320,13 @@ impl LhmChild {
             .write_all(LhmReadCmd::read_line().as_bytes())
             .map_err(LhmClientError::Spawn)?;
         self.stdin.flush().map_err(LhmClientError::Spawn)?;
-        let timeout = if self.ready {
-            READ_TIMEOUT
-        } else {
-            STARTUP_READ_TIMEOUT
-        };
         let line = match self.stdout_pump.recv_line(
             timeout,
             &mut self.broken,
             self.ready,
             self.spawned_at,
             self.ready,
+            drained,
         ) {
             Ok(line) => line,
             Err(err @ LhmClientError::Starting) => {
@@ -330,6 +372,32 @@ impl LhmChild {
 
     fn needs_respawn(&mut self) -> bool {
         self.broken || self.child.try_wait().ok().flatten().is_some()
+    }
+
+    fn poll_err_label(err: &LhmClientError) -> &'static str {
+        match err {
+            LhmClientError::Timeout(_) => "timeout",
+            LhmClientError::Starting => "starting",
+            LhmClientError::EmptyResponse => "broken",
+            LhmClientError::Spawn(_)
+            | LhmClientError::BinaryNotFound(_)
+            | LhmClientError::Protocol(_)
+            | LhmClientError::Sidecar(_)
+            | LhmClientError::Pipe(_) => "other",
+        }
+    }
+
+    fn log_poll(
+        ok: bool,
+        latency_ms: u128,
+        timeout_budget_ms: u128,
+        ready: bool,
+        drained: u32,
+        err: &str,
+    ) {
+        lhm_measure::write(&format!(
+            "lhm_poll ok={ok} latency_ms={latency_ms} timeout_budget_ms={timeout_budget_ms} ready={ready} drained={drained} err={err}"
+        ));
     }
 }
 
@@ -586,6 +654,7 @@ mod tests {
         let pump = StdoutPump::from_receiver(rx);
         tx.send(Ok("first-line\n".into())).expect("send");
         let mut broken = false;
+        let mut drained = 0u32;
         let line = pump
             .recv_line(
                 READ_TIMEOUT,
@@ -593,6 +662,7 @@ mod tests {
                 false,
                 Instant::now() - STARTUP_GRACE,
                 false,
+                &mut drained,
             )
             .expect("first line");
         assert_eq!(line, "first-line\n");
@@ -610,8 +680,16 @@ mod tests {
             let _ = tx.send(Ok("current-request\n".into()));
         });
         let mut broken = false;
+        let mut drained = 0u32;
         let line = pump
-            .recv_line(READ_TIMEOUT, &mut broken, true, Instant::now(), true)
+            .recv_line(
+                READ_TIMEOUT,
+                &mut broken,
+                true,
+                Instant::now(),
+                true,
+                &mut drained,
+            )
             .expect("current line");
         assert_eq!(line, "current-request\n");
         assert!(!broken);
@@ -623,6 +701,7 @@ mod tests {
         let pump = StdoutPump::from_receiver(rx);
         let spawned = Instant::now();
         let mut broken = false;
+        let mut drained = 0u32;
 
         let first = pump.recv_line(
             Duration::from_millis(30),
@@ -630,6 +709,7 @@ mod tests {
             false,
             spawned,
             false,
+            &mut drained,
         );
         assert!(matches!(first, Err(LhmClientError::Starting)));
         assert!(!broken);
@@ -650,6 +730,7 @@ mod tests {
                 false,
                 spawned,
                 true,
+                &mut drained,
             )
             .expect("second line");
         assert_eq!(line, "current-request\n");
