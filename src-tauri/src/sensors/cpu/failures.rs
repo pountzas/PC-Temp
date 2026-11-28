@@ -1,6 +1,6 @@
 //! Consecutive read-failure handling for individual CPU sensor fields.
 
-pub const CONSECUTIVE_FAILURE_LIMIT: u8 = 3;
+pub const CONSECUTIVE_FAILURE_LIMIT: u8 = 2;
 
 /// Tracks poll outcomes for one sensor field: holds the last good value across
 /// brief gaps, then latches `None` after sustained failures until the next good
@@ -95,19 +95,19 @@ mod tests {
         let mut tracker = FailureTracker::new();
         assert_eq!(tracker.apply_reading(Some(10.0)), Some(10.0));
         assert_eq!(tracker.apply_reading(None), Some(10.0));
-        assert_eq!(tracker.apply_reading(None), Some(10.0));
+        assert_eq!(tracker.apply_reading(None), None);
         assert_eq!(tracker.apply_reading(Some(20.0)), Some(20.0));
         assert_eq!(tracker.apply_reading(None), Some(20.0));
         assert!(!tracker.is_latched());
     }
 
     #[test]
-    fn one_or_two_failures_keep_last_good() {
+    fn single_failure_keeps_last_good_second_blanks() {
         let mut tracker = FailureTracker::new();
         tracker.apply_reading(Some(5));
         assert_eq!(tracker.apply_reading(None), Some(5));
-        assert_eq!(tracker.apply_reading(None), Some(5));
-        assert!(!tracker.is_latched());
+        assert_eq!(tracker.apply_reading(None), None);
+        assert!(tracker.is_latched());
     }
 
     #[test]
@@ -115,14 +115,13 @@ mod tests {
         let mut tracker: FailureTracker<i32> = FailureTracker::new();
         assert_eq!(tracker.apply_reading(None), None);
         assert_eq!(tracker.apply_reading(None), None);
-        assert!(!tracker.is_latched());
+        assert!(tracker.is_latched());
     }
 
     #[test]
-    fn third_consecutive_failure_latches_none() {
+    fn second_consecutive_failure_latches_none() {
         let mut tracker = FailureTracker::new();
         tracker.apply_reading(Some(1));
-        assert_eq!(tracker.apply_reading(None), Some(1));
         assert_eq!(tracker.apply_reading(None), Some(1));
         assert_eq!(tracker.apply_reading(None), None);
         assert!(tracker.is_latched());
@@ -132,7 +131,6 @@ mod tests {
     fn latched_tracker_recovers_on_later_success() {
         let mut tracker = FailureTracker::new();
         tracker.apply_reading(Some(1));
-        tracker.apply_reading(None);
         tracker.apply_reading(None);
         tracker.apply_reading(None);
         assert!(tracker.is_latched());
@@ -146,7 +144,6 @@ mod tests {
     fn restart_clears_latch_and_allows_reads_again() {
         let mut tracker = FailureTracker::new();
         tracker.apply_reading(Some(1));
-        tracker.apply_reading(None);
         tracker.apply_reading(None);
         tracker.apply_reading(None);
         assert!(tracker.is_latched());

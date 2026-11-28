@@ -10,8 +10,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const READ_TIMEOUT: Duration = Duration::from_millis(500);
-/// First read can exceed 500ms while LibreHardwareMonitor initializes in the sidecar.
+const READ_TIMEOUT: Duration = Duration::from_millis(800);
+/// First read can exceed steady-state budget while LibreHardwareMonitor initializes in the sidecar.
 const STARTUP_READ_TIMEOUT: Duration = Duration::from_millis(2500);
 const STARTUP_GRACE: Duration = Duration::from_secs(10);
 const QUIT_WAIT: Duration = Duration::from_millis(500);
@@ -976,6 +976,23 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
                 script_path.to_str().expect("script path utf-8"),
             ]);
             cmd
+        }
+
+        #[test]
+        fn steady_state_read_650ms_succeeds_within_800ms_budget() {
+            let _lock = ps_test_lock();
+            let mut child =
+                LhmChild::spawn_command(slow_sidecar_file_command(650)).expect("spawn");
+            std::thread::sleep(fake_child_startup_delay());
+            child
+                .request_read()
+                .expect("startup read sets ready");
+            assert!(child.ready);
+            let cpu = child
+                .request_read()
+                .expect("650ms steady read must succeed under 800ms budget");
+            assert_eq!(cpu.name, "Intel Core i7-3770K");
+            child.send_quit();
         }
 
         #[test]

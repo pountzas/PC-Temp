@@ -400,11 +400,11 @@ mod real_cpu_tests {
         cpu.enqueue_test_lhm_respawn(Box::new(recovery));
         cpu.load_override = Some(compact_load());
 
-        for _ in 0..3 {
+        for _ in 0..2 {
             let snap = cpu.read().snapshot;
             assert!(snap.package_temp_c.is_none());
         }
-        assert_eq!(fail_reads.load(Ordering::SeqCst), 3);
+        assert_eq!(fail_reads.load(Ordering::SeqCst), 2);
 
         for _ in 0..super::LHM_RESPAWN_POLL_INTERVAL {
             let snap = cpu.read().snapshot;
@@ -474,15 +474,38 @@ mod real_cpu_tests {
     }
 
     #[test]
-    fn three_lhm_failures_latch_package_temp_without_emitting_zero() {
+    fn two_lhm_failures_latch_package_temp_without_emitting_zero() {
         let mut cpu = RealCpuSource::with_lhm(Some(Box::new(FailingLhm)));
         cpu.load_override = Some(compact_load());
-        for _ in 0..3 {
+        for _ in 0..2 {
             let _ = cpu.read();
         }
-        let fourth = cpu.read();
-        assert!(fourth.snapshot.package_temp_c.is_none());
-        assert_ne!(fourth.snapshot.package_temp_c, Some(0.0));
-        assert_eq!(fourth.snapshot.load_pct, Some(34.0));
+        let third = cpu.read();
+        assert!(third.snapshot.package_temp_c.is_none());
+        assert_ne!(third.snapshot.package_temp_c, Some(0.0));
+        assert_eq!(third.snapshot.load_pct, Some(34.0));
+    }
+
+    #[test]
+    fn single_lhm_timeout_keeps_last_good_package_temp_two_blanks() {
+        let good = MockLhmClient::from_fixture().read().expect("fixture");
+        let mut cpu = RealCpuSource::with_lhm(Some(Box::new(OnceOkThenFail {
+            calls: std::cell::Cell::new(0),
+            good,
+        })));
+        cpu.load_override = Some(compact_load());
+        let first = cpu.read().snapshot;
+        assert_eq!(first.package_temp_c, Some(62.0));
+        let second = cpu.read().snapshot;
+        assert_eq!(
+            second.package_temp_c,
+            Some(62.0),
+            "one missed poll must hold last good"
+        );
+        let third = cpu.read().snapshot;
+        assert!(
+            third.package_temp_c.is_none(),
+            "two consecutive misses must blank"
+        );
     }
 }
