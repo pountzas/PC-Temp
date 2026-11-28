@@ -1,5 +1,6 @@
 mod failures;
 mod lhm_client;
+#[cfg(feature = "lhm-measure")]
 mod lhm_measure;
 mod load;
 
@@ -107,7 +108,13 @@ impl RealCpuSource {
             return;
         }
 
-        #[cfg(not(test))]
+        #[cfg(all(not(test), not(feature = "lhm-measure")))]
+        if let Some(client) = LhmClient::try_spawn() {
+            self.lhm = Some(Box::new(client));
+            self.lhm_health.restart();
+        }
+
+        #[cfg(all(not(test), feature = "lhm-measure"))]
         {
             lhm_measure::write("lhm_respawn attempt");
             if let Some(client) = LhmClient::try_spawn() {
@@ -196,6 +203,7 @@ impl RealCpuSource {
                 self.ingest_lhm_failure();
                 self.lhm_health.apply_reading(None);
                 if self.lhm_health.is_latched() {
+                    #[cfg(feature = "lhm-measure")]
                     lhm_measure::write("lhm_health latch");
                     self.lhm = None;
                     self.lhm_respawn_countdown = LHM_RESPAWN_POLL_INTERVAL;
@@ -260,6 +268,7 @@ impl CpuSource for RealCpuSource {
     }
 }
 
+#[cfg(feature = "lhm-measure")]
 pub fn init_measure_log(log_dir: std::path::PathBuf) {
     lhm_measure::init_log_dir(log_dir);
 }
