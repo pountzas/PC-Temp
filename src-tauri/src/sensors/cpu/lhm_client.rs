@@ -10,13 +10,25 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const READ_TIMEOUT: Duration = Duration::from_millis(800);
+const READ_TIMEOUT: Duration = Duration::from_millis(1000);
 /// First read can exceed steady-state budget while LibreHardwareMonitor initializes in the sidecar.
 const STARTUP_READ_TIMEOUT: Duration = Duration::from_millis(2500);
 const STARTUP_GRACE: Duration = Duration::from_secs(10);
 const QUIT_WAIT: Duration = Duration::from_millis(500);
 const DEV_BINARY: &str = "binaries/lhm-reader-x86_64-pc-windows-msvc.exe";
 const BUNDLED_BINARY: &str = "lhm-reader.exe";
+
+#[cfg(windows)]
+fn apply_sidecar_process_priority(child: &Child) {
+    #[cfg(test)]
+    {
+        crate::process_priority::test_hooks::try_set_child_above_normal_test(child);
+    }
+    #[cfg(not(test))]
+    {
+        crate::process_priority::try_set_child_above_normal(child);
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LhmClientError {
@@ -276,6 +288,8 @@ impl LhmChild {
         }
 
         let mut child = cmd.spawn().map_err(LhmClientError::Spawn)?;
+        #[cfg(windows)]
+        apply_sidecar_process_priority(&child);
         let spawned_at = Instant::now();
         #[cfg(windows)]
         let job_handle = match assign_kill_on_job_close(&child) {
@@ -979,7 +993,7 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
         }
 
         #[test]
-        fn steady_state_read_650ms_succeeds_within_800ms_budget() {
+        fn steady_state_read_650ms_succeeds_within_1000ms_budget() {
             let _lock = ps_test_lock();
             let mut child =
                 LhmChild::spawn_command(slow_sidecar_file_command(650)).expect("spawn");
@@ -990,9 +1004,82 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
             assert!(child.ready);
             let cpu = child
                 .request_read()
-                .expect("650ms steady read must succeed under 800ms budget");
+                .expect("650ms steady read must succeed under 1000ms budget");
             assert_eq!(cpu.name, "Intel Core i7-3770K");
             child.send_quit();
+        }
+
+        #[test]
+        fn steady_state_read_900ms_succeeds_within_1000ms_budget() {
+            let _lock = ps_test_lock();
+            let mut child =
+                LhmChild::spawn_command(slow_sidecar_file_command(900)).expect("spawn");
+            std::thread::sleep(fake_child_startup_delay());
+            child
+                .request_read()
+                .expect("startup read sets ready");
+            assert!(child.ready);
+            let cpu = child
+                .request_read()
+                .expect("900ms steady read must succeed under 1000ms budget");
+            assert_eq!(cpu.name, "Intel Core i7-3770K");
+            child.send_quit();
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn sidecar_spawn_sets_above_normal_priority() {
+            use crate::process_priority::test_hooks::{install, RecordingSetter};
+            use std::sync::Arc;
+
+            let _lock = ps_test_lock();
+            let recorder = Arc::new(RecordingSetter::new());
+            let _hook = install(Arc::clone(&recorder));
+            let child = LhmChild::spawn_command(fake_sidecar_command()).expect("spawn");
+            assert_eq!(
+                recorder.call_count(),
+                1,
+                "spawn must request ABOVE_NORMAL once"
+            );
+            drop(child);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn sidecar_respawn_sets_above_normal_priority() {
+            use crate::process_priority::test_hooks::{install, RecordingSetter};
+            use std::sync::Arc;
+
+            let _lock = ps_test_lock();
+            let recorder = Arc::new(RecordingSetter::new());
+            let _hook = install(Arc::clone(&recorder));
+            let mut child = LhmChild::spawn_command(fake_sidecar_command()).expect("spawn");
+            assert_eq!(recorder.call_count(), 1);
+            child.kill_and_wait();
+            assert!(child.needs_respawn());
+            let replacement = LhmChild::spawn_command(fake_sidecar_command()).expect("respawn");
+            assert_eq!(
+                recorder.call_count(),
+                2,
+                "respawn must request ABOVE_NORMAL again"
+            );
+            drop(replacement);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn sidecar_spawn_survives_priority_set_failure() {
+            use crate::process_priority::test_hooks::{install, RecordingSetter};
+            use std::sync::Arc;
+
+            let _lock = ps_test_lock();
+            let mut recorder = RecordingSetter::new();
+            recorder.fail = true;
+            let recorder = Arc::new(recorder);
+            let _hook = install(Arc::clone(&recorder));
+            let child = LhmChild::spawn_command(fake_sidecar_command()).expect("spawn despite priority failure");
+            assert_eq!(recorder.call_count(), 1);
+            drop(child);
         }
 
         #[test]
