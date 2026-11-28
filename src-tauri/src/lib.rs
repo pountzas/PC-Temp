@@ -14,14 +14,33 @@ use ipc::commands::{
     close_settings, get_autostart, get_settings, get_snapshot, open_settings, quit_app,
     set_click_through, set_view, update_settings,
 };
+use log::LevelFilter;
 use state::{AppState, PollerHandle, PollerMsg};
 use std::sync::{Arc, RwLock};
 use tauri::Manager;
+use tauri_plugin_log::{Target, TargetKind};
 use tokio::sync::mpsc;
+
+fn file_log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    let level = if cfg!(debug_assertions) {
+        LevelFilter::Debug
+    } else {
+        LevelFilter::Info
+    };
+
+    tauri_plugin_log::Builder::new()
+        .targets([
+            Target::new(TargetKind::Stdout),
+            Target::new(TargetKind::LogDir { file_name: None }),
+        ])
+        .level(level)
+        .max_file_size(5_000_000)
+        .build()
+}
 
 fn base_builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
-        .plugin(tauri_plugin_log::Builder::new().build())
+        .plugin(file_log_plugin())
         .plugin(tauri_plugin_store::Builder::new().build())
 }
 
@@ -79,6 +98,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod file_logger {
+    use super::file_log_plugin;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -104,7 +124,10 @@ mod file_logger {
         context.config_mut().app.app_directories_override =
             Some(AppDirectoriesOverride::Root(log_root.clone()));
 
-        let app = mock_builder().build(context).expect("build mock app");
+        let app = mock_builder()
+            .plugin(file_log_plugin())
+            .build(context)
+            .expect("build mock app");
 
         log::info!(target: "pc_temp_lib::file_logger", "{MARKER}");
 
