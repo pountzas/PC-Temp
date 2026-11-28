@@ -14,6 +14,8 @@ use lhm_client::{LhmClient, LhmReader};
 use load::{CpuLoadReading, SysInfoLoadCollector};
 
 const BASE_CLOCK_MHZ: u32 = 3500;
+/// Poll ticks to wait between `LhmClient::try_spawn` attempts after the client is dropped.
+pub(crate) const LHM_RESPAWN_POLL_INTERVAL: u32 = 5;
 
 /// Live CPU sensor source: LHM sidecar for temps/power/clocks, `sysinfo` for load.
 pub struct RealCpuSource {
@@ -30,6 +32,9 @@ pub struct RealCpuSource {
     thread_load: [FailureTracker<f64>; 8],
     core_load: [FailureTracker<f64>; 4],
     load_override: Option<CpuLoadReading>,
+    lhm_respawn_countdown: u32,
+    #[cfg(test)]
+    test_lhm_respawn_queue: std::cell::RefCell<Vec<Box<dyn LhmReader>>>,
 }
 
 impl RealCpuSource {
@@ -53,6 +58,40 @@ impl RealCpuSource {
             thread_load: std::array::from_fn(|_| FailureTracker::new()),
             core_load: std::array::from_fn(|_| FailureTracker::new()),
             load_override: None,
+            lhm_respawn_countdown: 0,
+            #[cfg(test)]
+            test_lhm_respawn_queue: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    #[cfg(test)]
+    fn enqueue_test_lhm_respawn(&self, reader: Box<dyn LhmReader>) {
+        self.test_lhm_respawn_queue.borrow_mut().push(reader);
+    }
+
+    fn try_respawn_lhm(&mut self) {
+        if self.lhm.is_some() {
+            return;
+        }
+        if self.lhm_respawn_countdown > 0 {
+            self.lhm_respawn_countdown -= 1;
+            return;
+        }
+        self.lhm_respawn_countdown = LHM_RESPAWN_POLL_INTERVAL;
+
+        #[cfg(test)]
+        {
+            let mut queue = self.test_lhm_respawn_queue.borrow_mut();
+            if let Some(reader) = queue.pop() {
+                self.lhm = Some(reader);
+                self.lhm_health.restart();
+                return;
+            }
+        }
+
+        if let Some(client) = LhmClient::try_spawn() {
+            self.lhm = Some(Box::new(client));
+            self.lhm_health.restart();
         }
     }
 
@@ -120,6 +159,7 @@ impl RealCpuSource {
     }
 
     fn poll_lhm(&mut self) {
+        self.try_respawn_lhm();
         let Some(lhm) = self.lhm.as_mut() else {
             return;
         };
@@ -137,6 +177,7 @@ impl RealCpuSource {
                 self.lhm_health.apply_reading(None);
                 if self.lhm_health.is_latched() {
                     self.lhm = None;
+                    self.lhm_respawn_countdown = LHM_RESPAWN_POLL_INTERVAL;
                 }
             }
         }
@@ -283,23 +324,53 @@ mod real_cpu_tests {
     }
 
     #[test]
-    fn lhm_reader_invoked_only_three_times_then_dropped() {
+    fn dropped_lhm_client_respawns_and_ingests_after_latch() {
+        use std::cell::Cell;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
-        let counter = Arc::new(AtomicUsize::new(0));
-        struct Wrapper(Arc<AtomicUsize>);
-        impl LhmReader for Wrapper {
+
+        let fail_reads = Arc::new(AtomicUsize::new(0));
+        struct FailThenDrop(Arc<AtomicUsize>);
+        impl LhmReader for FailThenDrop {
             fn read(&mut self) -> Result<LhmCpuResponse, lhm_client::LhmClientError> {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Err(lhm_client::LhmClientError::Sidecar("x".into()))
             }
         }
-        let mut cpu = RealCpuSource::with_lhm(Some(Box::new(Wrapper(Arc::clone(&counter)))));
-        cpu.load_override = Some(compact_load());
-        for _ in 0..5 {
-            let _ = cpu.read();
+
+        struct Recovery {
+            inner: MockLhmClient,
+            reads: Cell<usize>,
         }
-        assert_eq!(counter.load(Ordering::SeqCst), 3);
+        impl LhmReader for Recovery {
+            fn read(&mut self) -> Result<LhmCpuResponse, lhm_client::LhmClientError> {
+                self.reads.set(self.reads.get() + 1);
+                self.inner.read()
+            }
+        }
+
+        let mut cpu =
+            RealCpuSource::with_lhm(Some(Box::new(FailThenDrop(Arc::clone(&fail_reads)))));
+        let recovery = Recovery {
+            inner: MockLhmClient::from_fixture(),
+            reads: Cell::new(0),
+        };
+        cpu.enqueue_test_lhm_respawn(Box::new(recovery));
+        cpu.load_override = Some(compact_load());
+
+        for _ in 0..3 {
+            let snap = cpu.read().snapshot;
+            assert!(snap.package_temp_c.is_none());
+        }
+        assert_eq!(fail_reads.load(Ordering::SeqCst), 3);
+
+        for _ in 0..super::LHM_RESPAWN_POLL_INTERVAL {
+            let snap = cpu.read().snapshot;
+            assert!(snap.package_temp_c.is_none());
+        }
+
+        let snap = cpu.read().snapshot;
+        assert_eq!(snap.package_temp_c, Some(62.0));
     }
 
     struct OnceOkThenFail {
