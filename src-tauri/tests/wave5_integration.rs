@@ -86,7 +86,26 @@ async fn poller_interval_change_1000_to_5000_shrinks_history_to_twelve() {
         poller::run_default_poller_loop(state_loop, rx, |_| {}).await;
     });
 
-    poller::advance_interval_ticks(60).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    poller::wait_for_tick(&state, |_| true).await;
+
+    const TARGET_HISTORY_LEN: usize = 60;
+    let history_cpu_len = || {
+        poller::last_tick(&state)
+            .map(|t| t.history.cpu_load.len())
+            .unwrap_or(0)
+    };
+    let have = history_cpu_len();
+    poller::advance_interval_ticks((TARGET_HISTORY_LEN - have) as u32).await;
+    for _ in 0..16 {
+        if history_cpu_len() >= TARGET_HISTORY_LEN {
+            break;
+        }
+        poller::advance_interval_ticks(1).await;
+    }
+
     let before = poller::last_tick(&state).expect("tick before interval change");
     assert_eq!(before.interval_ms, 1000);
     assert_eq!(before.history.cpu_load.len(), 60);
@@ -118,31 +137,38 @@ async fn poller_gpu_alert_hysteresis_through_mock_source() {
     let state = poller::test_state();
     let state_loop = Arc::clone(&state);
     let (tx, rx) = mpsc::channel(8);
-    let gpu = poller::SteppedGpu::new(vec![
-        Some(85.0),
-        Some(90.0),
-        Some(87.1),
-        Some(86.9),
-    ]);
+    let gpu = poller::SteppedGpu::new(vec![Some(85.0), Some(90.0), Some(87.1), Some(86.9)]);
 
     let handle = tokio::spawn(async move {
         poller::run_poller_with_gpu(state_loop, gpu, rx, |_| {}).await;
     });
 
     poller::wait_for_tick(&state, |t| t.gpu.core_temp_c == Some(85.0)).await;
-    assert_eq!(gpu_alert_level(&poller::last_tick(&state).unwrap()), Some(AlertLevel::Warm));
+    assert_eq!(
+        gpu_alert_level(&poller::last_tick(&state).unwrap()),
+        Some(AlertLevel::Warm)
+    );
 
     poller::advance_interval_ticks(1).await;
     poller::wait_for_tick(&state, |t| t.gpu.core_temp_c == Some(90.0)).await;
-    assert_eq!(gpu_alert_level(&poller::last_tick(&state).unwrap()), Some(AlertLevel::Hot));
+    assert_eq!(
+        gpu_alert_level(&poller::last_tick(&state).unwrap()),
+        Some(AlertLevel::Hot)
+    );
 
     poller::advance_interval_ticks(1).await;
     poller::wait_for_tick(&state, |t| t.gpu.core_temp_c == Some(87.1)).await;
-    assert_eq!(gpu_alert_level(&poller::last_tick(&state).unwrap()), Some(AlertLevel::Hot));
+    assert_eq!(
+        gpu_alert_level(&poller::last_tick(&state).unwrap()),
+        Some(AlertLevel::Hot)
+    );
 
     poller::advance_interval_ticks(1).await;
     poller::wait_for_tick(&state, |t| t.gpu.core_temp_c == Some(86.9)).await;
-    assert_eq!(gpu_alert_level(&poller::last_tick(&state).unwrap()), Some(AlertLevel::Warm));
+    assert_eq!(
+        gpu_alert_level(&poller::last_tick(&state).unwrap()),
+        Some(AlertLevel::Warm)
+    );
 
     drop(tx);
     handle.abort();
