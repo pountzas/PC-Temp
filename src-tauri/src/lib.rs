@@ -1,4 +1,4 @@
-mod autostart;
+﻿mod autostart;
 pub mod config;
 mod ipc;
 mod sensors;
@@ -78,48 +78,45 @@ pub fn run() {
 }
 
 #[cfg(test)]
-mod file_logger_packaging {
-    use std::path::PathBuf;
-    use std::process::Command;
+mod file_logger {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn manifest_path() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")
-    }
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri::Manager;
+    use tauri_utils::config::AppDirectoriesOverride;
 
-    #[test]
-    fn dependency_tree_includes_tauri_plugin_log() {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let output = Command::new(cargo)
-            .args([
-                "tree",
-                "--locked",
-                "--manifest-path",
-                manifest_path().to_str().expect("utf-8 path"),
-                "--package",
-                "pc-temp",
-            ])
-            .output()
-            .expect("cargo tree");
-
-        assert!(
-            output.status.success(),
-            "cargo tree failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-
-        let tree = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            tree.contains("tauri-plugin-log"),
-            "pc-temp must depend on tauri-plugin-log for on-disk Rust logs:\n{tree}"
-        );
-    }
+    const MARKER: &str = "pc-temp-file-logger-registration-probe";
 
     #[test]
-    fn manifest_declares_tauri_plugin_log() {
-        let manifest = std::fs::read_to_string(manifest_path()).expect("read Cargo.toml");
+    fn rust_log_info_reaches_app_log_dir() {
+        let log_root = std::env::temp_dir().join(format!(
+            "pc-temp-file-logger-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&log_root).expect("temp log root");
+
+        let mut context = mock_context(noop_assets());
+        context.config_mut().identifier = "com.pountzas.pctemp".into();
+        context.config_mut().app.app_directories_override =
+            Some(AppDirectoriesOverride::Root(log_root.clone()));
+
+        let app = mock_builder().build(context).expect("build mock app");
+
+        log::info!(target: "pc_temp_lib::file_logger", "{MARKER}");
+
+        let log_dir = app.path().app_log_dir().expect("app log dir");
+        let log_file = log_dir.join("test.log");
+        let contents = fs::read_to_string(&log_file).unwrap_or_default();
         assert!(
-            manifest.contains("tauri-plugin-log"),
-            "Cargo.toml must declare tauri-plugin-log"
+            contents.contains(MARKER),
+            "expected {MARKER} in {:?}, got:\n{contents}",
+            log_file
         );
+
+        let _ = fs::remove_dir_all(&log_root);
     }
 }
