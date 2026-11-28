@@ -3,7 +3,8 @@
 pub const CONSECUTIVE_FAILURE_LIMIT: u8 = 3;
 
 /// Tracks poll outcomes for one sensor field: holds the last good value across
-/// brief gaps, then latches `None` after sustained failures until [`restart`].
+/// brief gaps, then latches `None` after sustained failures until the next good
+/// reading or an explicit [`restart`].
 #[derive(Debug, Clone)]
 pub struct FailureTracker<T> {
     consecutive_failures: u8,
@@ -26,8 +27,7 @@ impl<T: Clone> FailureTracker<T> {
         }
     }
 
-    /// Clears latch and failure count (e.g. when the sensor source is recreated).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Clears latch and failure count (e.g. when the LHM client is respawned).
     pub fn restart(&mut self) {
         self.consecutive_failures = 0;
         self.latched = false;
@@ -37,7 +37,15 @@ impl<T: Clone> FailureTracker<T> {
     /// Applies one poll result. `None` means the read failed for this field.
     pub fn apply_reading(&mut self, reading: Option<T>) -> Option<T> {
         if self.latched {
-            return None;
+            return match reading {
+                Some(value) => {
+                    self.latched = false;
+                    self.consecutive_failures = 0;
+                    self.last_good = Some(value.clone());
+                    Some(value)
+                }
+                None => None,
+            };
         }
 
         match reading {
@@ -121,15 +129,17 @@ mod tests {
     }
 
     #[test]
-    fn latched_tracker_ignores_later_successes() {
+    fn latched_tracker_recovers_on_later_success() {
         let mut tracker = FailureTracker::new();
         tracker.apply_reading(Some(1));
         tracker.apply_reading(None);
         tracker.apply_reading(None);
         tracker.apply_reading(None);
         assert!(tracker.is_latched());
-        assert_eq!(tracker.apply_reading(Some(99)), None);
-        assert_eq!(tracker.apply_reading(Some(100)), None);
+        assert_eq!(tracker.apply_reading(Some(99)), Some(99));
+        assert!(!tracker.is_latched());
+        assert_eq!(tracker.snapshot_value(), Some(99));
+        assert_eq!(tracker.apply_reading(Some(100)), Some(100));
     }
 
     #[test]
