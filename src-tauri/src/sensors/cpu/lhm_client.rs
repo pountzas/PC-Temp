@@ -598,6 +598,42 @@ mod tests {
         assert!(!broken);
     }
 
+    #[test]
+    fn recv_drains_late_reply_after_prior_startup_timeout() {
+        let (tx, rx) = mpsc::channel();
+        let pump = StdoutPump::from_receiver(rx);
+        let spawned = Instant::now();
+        let mut broken = false;
+
+        let first = pump.recv_line(
+            Duration::from_millis(30),
+            &mut broken,
+            false,
+            spawned,
+        );
+        assert!(matches!(first, Err(LhmClientError::Starting)));
+
+        tx.send(Ok("late-from-first-request\n".into()))
+            .expect("late reply");
+
+        let tx2 = tx;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            let _ = tx2.send(Ok("current-request\n".into()));
+        });
+
+        let line = pump
+            .recv_line(
+                Duration::from_millis(200),
+                &mut broken,
+                false,
+                spawned,
+            )
+            .expect("second line");
+        assert_eq!(line, "current-request\n");
+        assert!(!broken);
+    }
+
     #[cfg(windows)]
     mod fake_child {
         use super::*;
@@ -722,6 +758,50 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
             cmd
         }
 
+        fn stale_late_first_read_sidecar_command(first_delay_ms: u64) -> Command {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static SEQ: AtomicU32 = AtomicU32::new(0);
+            let fixture_json = fs::read_to_string(lhm_fixture_path()).expect("fixture");
+            let json_escaped = fixture_json.trim().replace('\'', "''");
+            let stale = "{\"ok\":false,\"error\":\"stale-late-reply\"}";
+            let script_path = std::env::temp_dir().join(format!(
+                "pc_temp_lhm_stale_late_{}_{}.ps1",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            let script = format!(
+                "$json = '{json_escaped}'\n\
+$stale = '{stale}'\n\
+$count = 0\n\
+$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput())\n\
+$writer = [Console]::Out\n\
+while ($null -ne ($line = $reader.ReadLine())) {{\n\
+  if ($line -match 'quit') {{ break }}\n\
+  if ($line -match 'read') {{\n\
+    $count++\n\
+    if ($count -eq 1) {{\n\
+      Start-Sleep -Milliseconds {first_delay_ms}\n\
+      $writer.WriteLine($stale)\n\
+    }} else {{\n\
+      $writer.WriteLine($json)\n\
+    }}\n\
+    $writer.Flush()\n\
+  }}\n\
+}}\n"
+            );
+            fs::write(&script_path, script).expect("write stale-late sidecar script");
+            let mut cmd = Command::new(powershell_exe());
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script_path.to_str().expect("script path utf-8"),
+            ]);
+            cmd
+        }
+
         #[test]
         fn first_read_760ms_succeeds_and_sets_ready() {
             let _lock = ps_test_lock();
@@ -739,7 +819,7 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
         fn slow_startup_within_grace_succeeds_without_broken() {
             let _lock = ps_test_lock();
             let mut child =
-                LhmChild::spawn_command(slow_sidecar_file_command(1500)).expect("spawn");
+                LhmChild::spawn_command(slow_sidecar_file_command(1000)).expect("spawn");
             std::thread::sleep(fake_child_startup_delay());
             let cpu = child
                 .request_read()
@@ -750,6 +830,27 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
                 "slow startup must not mark broken before grace expires"
             );
             assert!(child.ready);
+            child.send_quit();
+        }
+
+        #[test]
+        fn second_request_while_not_ready_discards_late_startup_reply() {
+            let _lock = ps_test_lock();
+            let mut child = LhmChild::spawn_command(stale_late_first_read_sidecar_command(3200))
+                .expect("spawn");
+            assert!(!child.ready);
+            assert!(matches!(
+                child.request_read(),
+                Err(LhmClientError::Starting)
+            ));
+            assert!(!child.ready);
+            std::thread::sleep(Duration::from_millis(1500));
+            let cpu = child
+                .request_read()
+                .expect("second read must ignore stale late line");
+            assert_eq!(cpu.name, "Intel Core i7-3770K");
+            assert!(child.ready);
+            assert!(!child.broken);
             child.send_quit();
         }
 
