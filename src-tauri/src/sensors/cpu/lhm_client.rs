@@ -54,14 +54,19 @@ pub(crate) fn resolve_binary_in(
     if allow_dev_fallback {
         Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_BINARY))
     } else {
-        Err(LhmClientError::BinaryNotFound(PathBuf::from(BUNDLED_BINARY)))
+        Err(LhmClientError::BinaryNotFound(PathBuf::from(
+            BUNDLED_BINARY,
+        )))
     }
 }
 
 /// Resolves the sidecar executable: bundled next to the host exe, else dev binary in debug builds only.
 pub fn resolve_binary_path() -> Result<PathBuf, LhmClientError> {
     let exe = std::env::current_exe().ok();
-    resolve_binary_in(exe.as_deref().and_then(Path::parent), cfg!(debug_assertions))
+    resolve_binary_in(
+        exe.as_deref().and_then(Path::parent),
+        cfg!(debug_assertions),
+    )
 }
 
 #[cfg(test)]
@@ -138,8 +143,9 @@ impl StdoutPump {
         broken: &mut bool,
         ready: bool,
         spawned_at: Instant,
+        drain_stale: bool,
     ) -> Result<String, LhmClientError> {
-        if ready {
+        if drain_stale {
             self.drain_stale();
         }
         match self.rx.recv_timeout(timeout) {
@@ -170,6 +176,8 @@ pub(crate) struct LhmChild {
     stdout_pump: StdoutPump,
     broken: bool,
     ready: bool,
+    /// After a startup-phase timeout, drop any late reply before the next read.
+    discard_stale_after_startup_timeout: bool,
     spawned_at: Instant,
     #[cfg(windows)]
     job_handle: JobHandle,
@@ -242,6 +250,7 @@ impl LhmChild {
             stdout_pump,
             broken: false,
             ready: false,
+            discard_stale_after_startup_timeout: false,
             spawned_at,
             #[cfg(windows)]
             job_handle,
@@ -255,6 +264,12 @@ impl LhmChild {
             self.broken = true;
             return Err(LhmClientError::EmptyResponse);
         }
+        if self.ready || self.discard_stale_after_startup_timeout {
+            self.stdout_pump.drain_stale();
+        }
+        if self.discard_stale_after_startup_timeout {
+            self.discard_stale_after_startup_timeout = false;
+        }
         self.stdin
             .write_all(LhmReadCmd::read_line().as_bytes())
             .map_err(LhmClientError::Spawn)?;
@@ -264,12 +279,20 @@ impl LhmChild {
         } else {
             STARTUP_READ_TIMEOUT
         };
-        let line = self.stdout_pump.recv_line(
+        let line = match self.stdout_pump.recv_line(
             timeout,
             &mut self.broken,
             self.ready,
             self.spawned_at,
-        )?;
+            self.ready,
+        ) {
+            Ok(line) => line,
+            Err(err @ LhmClientError::Starting) => {
+                self.discard_stale_after_startup_timeout = true;
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         self.ready = true;
         let resp = parse_response(&line)?;
         parse_cpu_data(&resp)
@@ -569,6 +592,7 @@ mod tests {
                 &mut broken,
                 false,
                 Instant::now() - STARTUP_GRACE,
+                false,
             )
             .expect("first line");
         assert_eq!(line, "first-line\n");
@@ -587,12 +611,7 @@ mod tests {
         });
         let mut broken = false;
         let line = pump
-            .recv_line(
-                READ_TIMEOUT,
-                &mut broken,
-                true,
-                Instant::now(),
-            )
+            .recv_line(READ_TIMEOUT, &mut broken, true, Instant::now(), true)
             .expect("current line");
         assert_eq!(line, "current-request\n");
         assert!(!broken);
@@ -610,8 +629,10 @@ mod tests {
             &mut broken,
             false,
             spawned,
+            false,
         );
         assert!(matches!(first, Err(LhmClientError::Starting)));
+        assert!(!broken);
 
         tx.send(Ok("late-from-first-request\n".into()))
             .expect("late reply");
@@ -628,6 +649,7 @@ mod tests {
                 &mut broken,
                 false,
                 spawned,
+                true,
             )
             .expect("second line");
         assert_eq!(line, "current-request\n");
@@ -758,6 +780,7 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
             cmd
         }
 
+        /// First `read` sleeps past `STARTUP_READ_TIMEOUT` and returns a distinct stale JSON line.
         fn stale_late_first_read_sidecar_command(first_delay_ms: u64) -> Command {
             use std::sync::atomic::{AtomicU32, Ordering};
             static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -805,8 +828,7 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
         #[test]
         fn first_read_760ms_succeeds_and_sets_ready() {
             let _lock = ps_test_lock();
-            let mut child =
-                LhmChild::spawn_command(slow_sidecar_file_command(760)).expect("spawn");
+            let mut child = LhmChild::spawn_command(slow_sidecar_file_command(760)).expect("spawn");
             std::thread::sleep(fake_child_startup_delay());
             let cpu = child.request_read().expect("760ms first read");
             assert_eq!(cpu.name, "Intel Core i7-3770K");
