@@ -109,11 +109,6 @@ impl RealCpuSource {
         source
     }
 
-    #[cfg(test)]
-    fn sysinfo_brand(&self) -> Option<String> {
-        self.load_collector.brand()
-    }
-
     fn sample_load(&mut self) -> CpuLoadReading {
         if let Some(fixed) = self.load_override {
             return fixed;
@@ -282,10 +277,13 @@ mod real_cpu_tests {
     #[test]
     fn without_sidecar_loads_still_populate_temps_none() {
         let mut cpu = RealCpuSource::without_lhm_with_load(compact_load());
-        let expected = cpu.sysinfo_brand().unwrap_or_else(|| "CPU".to_string());
         let reading = cpu.read();
         let snap = &reading.snapshot;
-        assert_eq!(snap.name, expected);
+        assert!(
+            !snap.name.trim().is_empty() && snap.name != "CPU",
+            "expected a host CPU name, got {:?}",
+            snap.name
+        );
         assert!(snap.package_temp_c.is_none());
         assert_eq!(snap.load_pct, Some(34.0));
         assert_eq!(snap.cores[0].load_pct, Some(28.0));
