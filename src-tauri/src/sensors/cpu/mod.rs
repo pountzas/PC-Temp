@@ -512,6 +512,34 @@ mod real_cpu_tests {
         assert_eq!(snap.load_pct, Some(34.0));
     }
 
+    struct PawnIoThenOtherLhm {
+        calls: std::cell::Cell<u32>,
+    }
+
+    impl LhmReader for PawnIoThenOtherLhm {
+        fn read(&mut self) -> Result<LhmCpuResponse, lhm_client::LhmClientError> {
+            let n = self.calls.get();
+            self.calls.set(n + 1);
+            if n == 0 {
+                Err(lhm_client::LhmClientError::Sidecar(
+                    PAWNIO_DRIVER_UNAVAILABLE.into(),
+                ))
+            } else {
+                Err(lhm_client::LhmClientError::Sidecar("transient".into()))
+            }
+        }
+    }
+
+    #[test]
+    fn non_pawnio_sidecar_error_clears_pawnio_driver_unavailable_flag() {
+        let mut cpu = RealCpuSource::with_lhm(Some(Box::new(PawnIoThenOtherLhm {
+            calls: std::cell::Cell::new(0),
+        })));
+        cpu.load_override = Some(compact_load());
+        assert!(cpu.read().snapshot.pawnio_driver_unavailable);
+        assert!(!cpu.read().snapshot.pawnio_driver_unavailable);
+    }
+
     #[test]
     fn three_lhm_failures_latch_package_temp_without_emitting_zero() {
         let mut cpu = RealCpuSource::with_lhm(Some(Box::new(FailingLhm)));
