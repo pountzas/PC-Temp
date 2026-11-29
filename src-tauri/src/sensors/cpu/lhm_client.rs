@@ -742,6 +742,18 @@ mod tests {
     }
 
     #[test]
+    fn pawnio_unavailable_response_is_sidecar_error_not_cpu() {
+        let raw = r#"{"ok":false,"error":"PawnIO driver unavailable"}"#;
+        let resp = parse_response(raw).expect("parse");
+        match parse_cpu_data(&resp) {
+            Err(LhmClientError::Sidecar(msg)) => {
+                assert_eq!(msg, "PawnIO driver unavailable");
+            }
+            other => panic!("expected Sidecar error, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn quit_line_matches_protocol() {
         assert_eq!(LhmReadCmd::quit_line(), "{\"cmd\":\"quit\"}\n");
         assert_eq!(LhmReadCmd::read_line(), "{\"cmd\":\"read\"}\n");

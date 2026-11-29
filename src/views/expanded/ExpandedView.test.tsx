@@ -123,15 +123,19 @@ describe("ExpandedView", () => {
     expect(container.querySelector('[data-testid="vram-bar-fill"]')).toBeNull();
   });
 
-  it("no-pawnio: missing pawnio fields dash; core loads still show", () => {
+  it("no-pawnio: shows driver-unavailable state; core loads still show", () => {
     const { container } = renderExpanded(noPawnioTick);
     const cpu = container.querySelector('[data-testid="cpu-section"]');
+    expect(
+      cpu?.querySelector('[data-testid="pawnio-driver-unavailable"]')
+        ?.textContent,
+    ).toContain("PawnIO driver unavailable");
     const cpuText = cpu?.textContent ?? "";
-    expect(cpuText).toMatch(/PACKAGE[\s\S]*—/);
-    expect(cpuText).toMatch(/POWER[\s\S]*—/);
+    expect(cpuText).toMatch(/PACKAGE[\s\S]*N\/A/);
+    expect(cpuText).toMatch(/POWER[\s\S]*N\/A/);
     expect(
       cpu?.querySelector('[data-testid="core-cell-0"]')?.textContent,
-    ).toMatch(/—.*35%/);
+    ).toMatch(/N\/A.*35%/);
     expect(cpu?.querySelector('[data-testid="sparkline"]')).not.toBeNull();
   });
 

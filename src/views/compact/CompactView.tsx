@@ -43,6 +43,7 @@ const emptyCpu = {
   clockMHz: null,
   baseClockMHz: 3500 as const,
   cores: [],
+  pawnioDriverUnavailable: false,
 };
 
 const emptyGpu = {
@@ -104,6 +105,7 @@ export function CompactView({ tick, settings }: CompactViewProps) {
             modelName={cpu.name}
             units={settings.units}
             tick={tick}
+            pawnioDriverUnavailable={cpu.pawnioDriverUnavailable}
           />
           <CompactColumn
             component="gpu"

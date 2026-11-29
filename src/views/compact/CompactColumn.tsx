@@ -25,6 +25,7 @@ export type CompactColumnProps = {
   units: Units;
   tick: SensorTick | null;
   overrides?: CompactColumnOverrides;
+  pawnioDriverUnavailable?: boolean;
 };
 
 const columnShell: CSSProperties = {
@@ -81,12 +82,15 @@ export function CompactColumn({
   units,
   tick,
   overrides,
+  pawnioDriverUnavailable = false,
 }: CompactColumnProps) {
   const isCpu = component === "cpu";
   const roleAccent = isCpu ? "var(--color-cpu)" : "var(--color-gpu)";
   const gaugeAccent = overrides?.gaugeAccent ?? roleAccent;
   const level = overrides?.tempLevel ?? levelForTempC(tempC, tick, component);
-  const tempDisplay = formatTemp(tempC, units);
+  const tempDisplay = formatTemp(tempC, units, {
+    pawnioDriverUnavailable: isCpu && pawnioDriverUnavailable,
+  });
   const tempColor = textColorToken(level);
   const barAccentShell: CSSProperties | undefined = isCpu
     ? undefined

@@ -1,5 +1,7 @@
 //! JSON-lines protocol for the LibreHardwareMonitor sidecar (HW-05).
 
+pub const PAWNIO_DRIVER_UNAVAILABLE: &str = "PawnIO driver unavailable";
+
 use crate::sensors::source::LhmCpuResponse;
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +45,17 @@ mod tests {
             .expect("repo root")
             .join("src-tauri/src/ipc/fixtures")
             .join(name)
+    }
+
+    #[test]
+    fn parses_pawnio_driver_unavailable_error() {
+        let raw = r#"{"ok":false,"error":"PawnIO driver unavailable"}"#;
+        let resp = parse_response(raw).expect("parse");
+        assert!(!resp.ok);
+        assert_eq!(
+            resp.error.as_deref(),
+            Some(PAWNIO_DRIVER_UNAVAILABLE)
+        );
     }
 
     #[test]

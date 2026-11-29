@@ -7,7 +7,7 @@ namespace LhmReader.Tests;
 public sealed class ProtocolJsonTests
 {
     [Fact]
-    public void no_pawnio_snapshot_serialises_explicit_nulls_without_driver()
+    public void driver_present_all_null_sensors_still_serialise_ok_true()
     {
         var snapshot = new CpuReadSnapshot
         {
@@ -23,6 +23,7 @@ public sealed class ProtocolJsonTests
 
         var json = ProtocolJson.SerializeSuccess(snapshot);
         using var doc = JsonDocument.Parse(json);
+        Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
         var cpu = doc.RootElement.GetProperty("cpu");
         Assert.Equal(JsonValueKind.Null, cpu.GetProperty("packageTempC").ValueKind);
         Assert.Equal(JsonValueKind.Null, cpu.GetProperty("packagePowerW").ValueKind);

@@ -8,6 +8,7 @@
     "packagePowerW": 41,
     "clockMHz": 3900,
     "baseClockMHz": 3500,
+    "pawnioDriverUnavailable": false,
     "cores": [
       {
         "index": 0,

@@ -39,6 +39,8 @@ pub struct CpuSnapshot {
     pub cores: Vec<CpuCoreReading>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<Vec<CpuThreadReading>>,
+    #[serde(rename = "pawnioDriverUnavailable", default)]
+    pub pawnio_driver_unavailable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -241,6 +243,7 @@ mod tests {
     fn null_readings_stay_null_not_zero() {
         let raw = fs::read_to_string(fixture_path("no-pawnio.json")).expect("read fixture");
         let tick: SensorTick = serde_json::from_str(&raw).expect("deserialize");
+        assert!(tick.cpu.pawnio_driver_unavailable);
         assert!(tick.cpu.package_temp_c.is_none());
         assert!(tick.cpu.package_power_w.is_none());
         assert!(tick.cpu.clock_mhz.is_none());

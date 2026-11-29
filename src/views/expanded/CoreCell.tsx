@@ -5,6 +5,7 @@ import { formatPct, formatTemp } from "../../lib/format";
 export type CoreCellProps = {
   core: CpuCoreReading;
   units: Units;
+  pawnioDriverUnavailable?: boolean;
 };
 
 const labelStyle: CSSProperties = {
@@ -16,9 +17,16 @@ const labelStyle: CSSProperties = {
   color: "var(--color-muted)",
 };
 
-export function CoreCell({ core, units }: CoreCellProps) {
+export function CoreCell({
+  core,
+  units,
+  pawnioDriverUnavailable = false,
+}: CoreCellProps) {
+  const nullOpts = { pawnioDriverUnavailable };
   const tempText =
-    core.tempC === null ? "—" : `${formatTemp(core.tempC, units)}°`;
+    core.tempC === null
+      ? formatTemp(null, units, nullOpts)
+      : `${formatTemp(core.tempC, units)}°`;
   const loadText = core.loadPct === null ? "—" : `${formatPct(core.loadPct)}%`;
   const loadWidth =
     core.loadPct === null ? 0 : Math.max(0, Math.min(100, core.loadPct));
