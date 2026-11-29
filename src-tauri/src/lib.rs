@@ -1,6 +1,7 @@
 ﻿mod autostart;
 pub mod config;
 mod ipc;
+mod process_priority;
 mod sensors;
 mod settings;
 mod state;
@@ -60,6 +61,7 @@ fn with_optional_mcp_bridge(builder: tauri::Builder<tauri::Wry>) -> tauri::Build
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    process_priority::try_set_current_process_above_normal();
     sensors::gpu::restrict_dll_search_directories();
 
     with_optional_mcp_bridge(base_builder())
@@ -68,6 +70,10 @@ pub fn run() {
             window::init(app.handle());
             tray::init(app);
 
+            #[cfg(feature = "lhm-measure")]
+            sensors::cpu::init_measure_log(
+                app.path().app_log_dir().expect("app log dir"),
+            );
             let cpu = sensors::cpu::create();
             let gpu = sensors::gpu::create();
 

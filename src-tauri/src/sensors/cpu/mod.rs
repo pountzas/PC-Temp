@@ -1,5 +1,7 @@
 mod failures;
 mod lhm_client;
+#[cfg(feature = "lhm-measure")]
+mod lhm_measure;
 mod load;
 
 use crate::ipc::types::{CpuCoreReading, CpuSnapshot, CpuThreadReading};
@@ -35,6 +37,8 @@ pub struct RealCpuSource {
     lhm_respawn_countdown: u32,
     #[cfg(test)]
     test_lhm_respawn_queue: std::cell::RefCell<Vec<Box<dyn LhmReader>>>,
+    #[cfg(test)]
+    test_sysinfo_brand: Option<String>,
 }
 
 impl RealCpuSource {
@@ -61,7 +65,20 @@ impl RealCpuSource {
             lhm_respawn_countdown: 0,
             #[cfg(test)]
             test_lhm_respawn_queue: std::cell::RefCell::new(Vec::new()),
+            #[cfg(test)]
+            test_sysinfo_brand: None,
         }
+    }
+
+    #[cfg(test)]
+    fn with_test_sysinfo_brand(mut self, brand: impl Into<String>) -> Self {
+        self.test_sysinfo_brand = Some(brand.into());
+        self
+    }
+
+    #[cfg(test)]
+    fn has_lhm_reader(&self) -> bool {
+        self.lhm.is_some()
     }
 
     #[cfg(test)]
@@ -87,11 +104,26 @@ impl RealCpuSource {
                 self.lhm_health.restart();
                 return;
             }
+            // Unit tests inject readers via the queue; never spawn a real sidecar here.
+            return;
         }
 
+        #[cfg(all(not(test), not(feature = "lhm-measure")))]
         if let Some(client) = LhmClient::try_spawn() {
             self.lhm = Some(Box::new(client));
             self.lhm_health.restart();
+        }
+
+        #[cfg(all(not(test), feature = "lhm-measure"))]
+        {
+            lhm_measure::write("lhm_respawn attempt");
+            if let Some(client) = LhmClient::try_spawn() {
+                self.lhm = Some(Box::new(client));
+                self.lhm_health.restart();
+                lhm_measure::write("lhm_respawn ok");
+            } else {
+                lhm_measure::write("lhm_respawn fail");
+            }
         }
     }
 
@@ -107,11 +139,6 @@ impl RealCpuSource {
         let mut source = Self::with_lhm(None);
         source.load_override = Some(load);
         source
-    }
-
-    #[cfg(test)]
-    fn sysinfo_brand(&self) -> Option<String> {
-        self.load_collector.brand()
     }
 
     fn sample_load(&mut self) -> CpuLoadReading {
@@ -176,6 +203,8 @@ impl RealCpuSource {
                 self.ingest_lhm_failure();
                 self.lhm_health.apply_reading(None);
                 if self.lhm_health.is_latched() {
+                    #[cfg(feature = "lhm-measure")]
+                    lhm_measure::write("lhm_health latch");
                     self.lhm = None;
                     self.lhm_respawn_countdown = LHM_RESPAWN_POLL_INTERVAL;
                 }
@@ -217,9 +246,10 @@ impl CpuSource for RealCpuSource {
             });
         }
 
-        let name = self
-            .cpu_name
-            .clone()
+        let name = self.cpu_name.clone();
+        #[cfg(test)]
+        let name = name.or_else(|| self.test_sysinfo_brand.clone());
+        let name = name
             .or_else(|| self.load_collector.brand())
             .unwrap_or_else(|| "CPU".to_string());
 
@@ -236,6 +266,11 @@ impl CpuSource for RealCpuSource {
 
         CpuReading { snapshot }
     }
+}
+
+#[cfg(feature = "lhm-measure")]
+pub fn init_measure_log(log_dir: std::path::PathBuf) {
+    lhm_measure::init_log_dir(log_dir);
 }
 
 pub fn create() -> Box<dyn CpuSource> {
@@ -281,14 +316,21 @@ mod real_cpu_tests {
 
     #[test]
     fn without_sidecar_loads_still_populate_temps_none() {
-        let mut cpu = RealCpuSource::without_lhm_with_load(compact_load());
-        let expected = cpu.sysinfo_brand().unwrap_or_else(|| "CPU".to_string());
+        const INJECTED_BRAND: &str = "Injected Sysinfo CPU Brand";
+        let mut cpu = RealCpuSource::without_lhm_with_load(compact_load())
+            .with_test_sysinfo_brand(INJECTED_BRAND);
         let reading = cpu.read();
         let snap = &reading.snapshot;
-        assert_eq!(snap.name, expected);
+        assert_eq!(snap.name, INJECTED_BRAND);
         assert!(snap.package_temp_c.is_none());
         assert_eq!(snap.load_pct, Some(34.0));
         assert_eq!(snap.cores[0].load_pct, Some(28.0));
+        for _ in 0..super::LHM_RESPAWN_POLL_INTERVAL + 2 {
+            assert!(!cpu.has_lhm_reader());
+            let _ = cpu.read();
+        }
+        assert_eq!(cpu.read().snapshot.name, INJECTED_BRAND);
+        assert!(!cpu.has_lhm_reader());
     }
 
     #[test]

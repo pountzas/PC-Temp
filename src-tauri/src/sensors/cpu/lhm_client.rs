@@ -1,5 +1,7 @@
 //! Spawns and talks to the `lhm-reader` JSON-lines sidecar (HW-05).
 
+#[cfg(feature = "lhm-measure")]
+use super::lhm_measure;
 use crate::ipc::lhm_protocol::{parse_response, LhmReadCmd, LhmResponse};
 use crate::sensors::source::LhmCpuResponse;
 use std::io::{self, BufRead, BufReader, Write};
@@ -8,11 +10,25 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const READ_TIMEOUT: Duration = Duration::from_millis(500);
+const READ_TIMEOUT: Duration = Duration::from_millis(1000);
+/// First read can exceed steady-state budget while LibreHardwareMonitor initializes in the sidecar.
+const STARTUP_READ_TIMEOUT: Duration = Duration::from_millis(2500);
 const STARTUP_GRACE: Duration = Duration::from_secs(10);
 const QUIT_WAIT: Duration = Duration::from_millis(500);
 const DEV_BINARY: &str = "binaries/lhm-reader-x86_64-pc-windows-msvc.exe";
 const BUNDLED_BINARY: &str = "lhm-reader.exe";
+
+#[cfg(windows)]
+fn apply_sidecar_process_priority(child: &Child) {
+    #[cfg(test)]
+    {
+        crate::process_priority::test_hooks::try_set_child_above_normal_test(child);
+    }
+    #[cfg(not(test))]
+    {
+        crate::process_priority::try_set_child_above_normal(child);
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LhmClientError {
@@ -52,14 +68,19 @@ pub(crate) fn resolve_binary_in(
     if allow_dev_fallback {
         Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_BINARY))
     } else {
-        Err(LhmClientError::BinaryNotFound(PathBuf::from(BUNDLED_BINARY)))
+        Err(LhmClientError::BinaryNotFound(PathBuf::from(
+            BUNDLED_BINARY,
+        )))
     }
 }
 
 /// Resolves the sidecar executable: bundled next to the host exe, else dev binary in debug builds only.
 pub fn resolve_binary_path() -> Result<PathBuf, LhmClientError> {
     let exe = std::env::current_exe().ok();
-    resolve_binary_in(exe.as_deref().and_then(Path::parent), cfg!(debug_assertions))
+    resolve_binary_in(
+        exe.as_deref().and_then(Path::parent),
+        cfg!(debug_assertions),
+    )
 }
 
 #[cfg(test)]
@@ -121,18 +142,37 @@ impl StdoutPump {
         Self { rx }
     }
 
+    #[cfg(not(feature = "lhm-measure"))]
     fn drain_stale(&self) {
         while self.rx.try_recv().is_ok() {}
     }
 
+    #[cfg(feature = "lhm-measure")]
+    fn drain_stale_count(&self) -> u32 {
+        let mut drained = 0u32;
+        while self.rx.try_recv().is_ok() {
+            drained = drained.saturating_add(1);
+        }
+        drained
+    }
+
+    #[cfg(test)]
+    fn from_receiver(rx: mpsc::Receiver<io::Result<String>>) -> Self {
+        Self { rx }
+    }
+
+    #[cfg(not(feature = "lhm-measure"))]
     fn recv_line(
         &self,
         timeout: Duration,
         broken: &mut bool,
         ready: bool,
         spawned_at: Instant,
+        drain_stale: bool,
     ) -> Result<String, LhmClientError> {
-        self.drain_stale();
+        if drain_stale {
+            self.drain_stale();
+        }
         match self.rx.recv_timeout(timeout) {
             Ok(Ok(line)) => Ok(line),
             Ok(Err(err)) => {
@@ -153,6 +193,48 @@ impl StdoutPump {
             }
         }
     }
+
+    #[cfg(feature = "lhm-measure")]
+    fn recv_line(
+        &self,
+        timeout: Duration,
+        broken: &mut bool,
+        ready: bool,
+        spawned_at: Instant,
+        drain_stale: bool,
+        drained: &mut u32,
+    ) -> Result<String, LhmClientError> {
+        if drain_stale {
+            *drained = drained.saturating_add(self.drain_stale_count());
+        }
+        let recv_start = Instant::now();
+        let result = match self.rx.recv_timeout(timeout) {
+            Ok(Ok(line)) => Ok(line),
+            Ok(Err(err)) => {
+                *broken = true;
+                Err(LhmClientError::Spawn(err))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if ready || spawned_at.elapsed() >= STARTUP_GRACE {
+                    *broken = true;
+                    Err(LhmClientError::Timeout(timeout))
+                } else {
+                    Err(LhmClientError::Starting)
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                *broken = true;
+                Err(LhmClientError::EmptyResponse)
+            }
+        };
+        let recv_ms = recv_start.elapsed().as_millis();
+        log::debug!(
+            target: "lhm_measure",
+            "lhm_recv_line latency_ms={recv_ms} drained_total={}",
+            *drained
+        );
+        result
+    }
 }
 
 pub(crate) struct LhmChild {
@@ -161,6 +243,8 @@ pub(crate) struct LhmChild {
     stdout_pump: StdoutPump,
     broken: bool,
     ready: bool,
+    /// After a startup-phase timeout, drop any late reply before the next read.
+    discard_stale_after_startup_timeout: bool,
     spawned_at: Instant,
     #[cfg(windows)]
     job_handle: JobHandle,
@@ -204,6 +288,8 @@ impl LhmChild {
         }
 
         let mut child = cmd.spawn().map_err(LhmClientError::Spawn)?;
+        #[cfg(windows)]
+        apply_sidecar_process_priority(&child);
         let spawned_at = Instant::now();
         #[cfg(windows)]
         let job_handle = match assign_kill_on_job_close(&child) {
@@ -233,6 +319,7 @@ impl LhmChild {
             stdout_pump,
             broken: false,
             ready: false,
+            discard_stale_after_startup_timeout: false,
             spawned_at,
             #[cfg(windows)]
             job_handle,
@@ -241,21 +328,110 @@ impl LhmChild {
         })
     }
 
+    #[cfg(not(feature = "lhm-measure"))]
     fn request_read(&mut self) -> Result<LhmCpuResponse, LhmClientError> {
         if self.broken || self.child.try_wait().ok().flatten().is_some() {
             self.broken = true;
             return Err(LhmClientError::EmptyResponse);
         }
+        if self.ready || self.discard_stale_after_startup_timeout {
+            self.stdout_pump.drain_stale();
+        }
+        if self.discard_stale_after_startup_timeout {
+            self.discard_stale_after_startup_timeout = false;
+        }
         self.stdin
             .write_all(LhmReadCmd::read_line().as_bytes())
             .map_err(LhmClientError::Spawn)?;
         self.stdin.flush().map_err(LhmClientError::Spawn)?;
-        let line = self.stdout_pump.recv_line(
-            READ_TIMEOUT,
+        let timeout = if self.ready {
+            READ_TIMEOUT
+        } else {
+            STARTUP_READ_TIMEOUT
+        };
+        let line = match self.stdout_pump.recv_line(
+            timeout,
             &mut self.broken,
             self.ready,
             self.spawned_at,
-        )?;
+            self.ready,
+        ) {
+            Ok(line) => line,
+            Err(err @ LhmClientError::Starting) => {
+                self.discard_stale_after_startup_timeout = true;
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
+        self.ready = true;
+        let resp = parse_response(&line)?;
+        parse_cpu_data(&resp)
+    }
+
+    #[cfg(feature = "lhm-measure")]
+    fn request_read(&mut self) -> Result<LhmCpuResponse, LhmClientError> {
+        let poll_start = Instant::now();
+        let ready_at_start = self.ready;
+        let mut drained: u32 = 0;
+        let timeout = if self.ready {
+            READ_TIMEOUT
+        } else {
+            STARTUP_READ_TIMEOUT
+        };
+        let timeout_budget_ms = timeout.as_millis();
+
+        let result = self.request_read_inner(&mut drained, timeout);
+
+        let latency_ms = poll_start.elapsed().as_millis();
+        match &result {
+            Ok(_) => Self::log_poll(true, latency_ms, timeout_budget_ms, ready_at_start, drained, "none"),
+            Err(err) => Self::log_poll(
+                false,
+                latency_ms,
+                timeout_budget_ms,
+                ready_at_start,
+                drained,
+                Self::poll_err_label(err),
+            ),
+        }
+        result
+    }
+
+    #[cfg(feature = "lhm-measure")]
+    fn request_read_inner(
+        &mut self,
+        drained: &mut u32,
+        timeout: Duration,
+    ) -> Result<LhmCpuResponse, LhmClientError> {
+        if self.broken || self.child.try_wait().ok().flatten().is_some() {
+            self.broken = true;
+            return Err(LhmClientError::EmptyResponse);
+        }
+        if self.ready || self.discard_stale_after_startup_timeout {
+            *drained = drained.saturating_add(self.stdout_pump.drain_stale_count());
+        }
+        if self.discard_stale_after_startup_timeout {
+            self.discard_stale_after_startup_timeout = false;
+        }
+        self.stdin
+            .write_all(LhmReadCmd::read_line().as_bytes())
+            .map_err(LhmClientError::Spawn)?;
+        self.stdin.flush().map_err(LhmClientError::Spawn)?;
+        let line = match self.stdout_pump.recv_line(
+            timeout,
+            &mut self.broken,
+            self.ready,
+            self.spawned_at,
+            self.ready,
+            drained,
+        ) {
+            Ok(line) => line,
+            Err(err @ LhmClientError::Starting) => {
+                self.discard_stale_after_startup_timeout = true;
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         self.ready = true;
         let resp = parse_response(&line)?;
         parse_cpu_data(&resp)
@@ -293,6 +469,34 @@ impl LhmChild {
 
     fn needs_respawn(&mut self) -> bool {
         self.broken || self.child.try_wait().ok().flatten().is_some()
+    }
+
+    #[cfg(feature = "lhm-measure")]
+    fn poll_err_label(err: &LhmClientError) -> &'static str {
+        match err {
+            LhmClientError::Timeout(_) => "timeout",
+            LhmClientError::Starting => "starting",
+            LhmClientError::EmptyResponse => "broken",
+            LhmClientError::Spawn(_)
+            | LhmClientError::BinaryNotFound(_)
+            | LhmClientError::Protocol(_)
+            | LhmClientError::Sidecar(_)
+            | LhmClientError::Pipe(_) => "other",
+        }
+    }
+
+    #[cfg(feature = "lhm-measure")]
+    fn log_poll(
+        ok: bool,
+        latency_ms: u128,
+        timeout_budget_ms: u128,
+        ready: bool,
+        drained: u32,
+        err: &str,
+    ) {
+        lhm_measure::write(&format!(
+            "lhm_poll ok={ok} latency_ms={latency_ms} timeout_budget_ms={timeout_budget_ms} ready={ready} drained={drained} err={err}"
+        ));
     }
 }
 
@@ -543,6 +747,82 @@ mod tests {
         assert_eq!(LhmReadCmd::read_line(), "{\"cmd\":\"read\"}\n");
     }
 
+    #[test]
+    fn recv_keeps_queued_line_while_not_ready() {
+        let (tx, rx) = mpsc::channel();
+        let pump = StdoutPump::from_receiver(rx);
+        tx.send(Ok("first-line\n".into())).expect("send");
+        let mut broken = false;
+        let line = pump
+            .recv_line(
+                READ_TIMEOUT,
+                &mut broken,
+                false,
+                Instant::now() - STARTUP_GRACE,
+                false,
+            )
+            .expect("first line");
+        assert_eq!(line, "first-line\n");
+        assert!(!broken);
+    }
+
+    #[test]
+    fn recv_drains_stale_lines_when_ready() {
+        let (tx, rx) = mpsc::channel();
+        let pump = StdoutPump::from_receiver(rx);
+        tx.send(Ok("stale-from-prior-request\n".into()))
+            .expect("send stale");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = tx.send(Ok("current-request\n".into()));
+        });
+        let mut broken = false;
+        let line = pump
+            .recv_line(READ_TIMEOUT, &mut broken, true, Instant::now(), true)
+            .expect("current line");
+        assert_eq!(line, "current-request\n");
+        assert!(!broken);
+    }
+
+    #[test]
+    fn recv_drains_late_reply_after_prior_startup_timeout() {
+        let (tx, rx) = mpsc::channel();
+        let pump = StdoutPump::from_receiver(rx);
+        let spawned = Instant::now();
+        let mut broken = false;
+
+        let first = pump.recv_line(
+            Duration::from_millis(30),
+            &mut broken,
+            false,
+            spawned,
+            false,
+        );
+        assert!(matches!(first, Err(LhmClientError::Starting)));
+        assert!(!broken);
+
+        tx.send(Ok("late-from-first-request\n".into()))
+            .expect("late reply");
+
+        let tx2 = tx;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            let _ = tx2.send(Ok("current-request\n".into()));
+        });
+
+        let line = pump
+            .recv_line(
+                Duration::from_millis(200),
+                &mut broken,
+                false,
+                spawned,
+                true,
+            )
+            .expect("second line");
+        assert_eq!(line, "current-request\n");
+        assert!(!broken);
+    }
+
     #[cfg(windows)]
     mod fake_child {
         use super::*;
@@ -635,9 +915,16 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
             cmd
         }
 
-        fn slow_sidecar_command(delay_ms: u64) -> Command {
+        fn slow_sidecar_file_command(delay_ms: u64) -> Command {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static SEQ: AtomicU32 = AtomicU32::new(0);
             let fixture_json = fs::read_to_string(lhm_fixture_path()).expect("fixture");
             let json_escaped = fixture_json.trim().replace('\'', "''");
+            let script_path = std::env::temp_dir().join(format!(
+                "pc_temp_lhm_slow_{}_{}.ps1",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
             let script = format!(
                 "$json = '{json_escaped}'\n\
 $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput())\n\
@@ -647,47 +934,201 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
   if ($line -match 'read') {{ Start-Sleep -Milliseconds {delay_ms}; $writer.WriteLine($json); $writer.Flush() }}\n\
 }}\n"
             );
+            fs::write(&script_path, script).expect("write slow sidecar script");
             let mut cmd = Command::new(powershell_exe());
             cmd.args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-ExecutionPolicy",
                 "Bypass",
-                "-Command",
-                &script,
+                "-File",
+                script_path.to_str().expect("script path utf-8"),
+            ]);
+            cmd
+        }
+
+        /// First `read` sleeps past `STARTUP_READ_TIMEOUT` and returns a distinct stale JSON line.
+        fn stale_late_first_read_sidecar_command(first_delay_ms: u64) -> Command {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static SEQ: AtomicU32 = AtomicU32::new(0);
+            let fixture_json = fs::read_to_string(lhm_fixture_path()).expect("fixture");
+            let json_escaped = fixture_json.trim().replace('\'', "''");
+            let stale = "{\"ok\":false,\"error\":\"stale-late-reply\"}";
+            let script_path = std::env::temp_dir().join(format!(
+                "pc_temp_lhm_stale_late_{}_{}.ps1",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            let script = format!(
+                "$json = '{json_escaped}'\n\
+$stale = '{stale}'\n\
+$count = 0\n\
+$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput())\n\
+$writer = [Console]::Out\n\
+while ($null -ne ($line = $reader.ReadLine())) {{\n\
+  if ($line -match 'quit') {{ break }}\n\
+  if ($line -match 'read') {{\n\
+    $count++\n\
+    if ($count -eq 1) {{\n\
+      Start-Sleep -Milliseconds {first_delay_ms}\n\
+      $writer.WriteLine($stale)\n\
+    }} else {{\n\
+      $writer.WriteLine($json)\n\
+    }}\n\
+    $writer.Flush()\n\
+  }}\n\
+}}\n"
+            );
+            fs::write(&script_path, script).expect("write stale-late sidecar script");
+            let mut cmd = Command::new(powershell_exe());
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script_path.to_str().expect("script path utf-8"),
             ]);
             cmd
         }
 
         #[test]
+        fn steady_state_read_650ms_succeeds_within_1000ms_budget() {
+            let _lock = ps_test_lock();
+            let mut child =
+                LhmChild::spawn_command(slow_sidecar_file_command(650)).expect("spawn");
+            std::thread::sleep(fake_child_startup_delay());
+            child
+                .request_read()
+                .expect("startup read sets ready");
+            assert!(child.ready);
+            let cpu = child
+                .request_read()
+                .expect("650ms steady read must succeed under 1000ms budget");
+            assert_eq!(cpu.name, "Intel Core i7-3770K");
+            child.send_quit();
+        }
+
+        #[test]
+        fn steady_state_read_900ms_succeeds_within_1000ms_budget() {
+            let _lock = ps_test_lock();
+            let mut child =
+                LhmChild::spawn_command(slow_sidecar_file_command(900)).expect("spawn");
+            std::thread::sleep(fake_child_startup_delay());
+            child
+                .request_read()
+                .expect("startup read sets ready");
+            assert!(child.ready);
+            let cpu = child
+                .request_read()
+                .expect("900ms steady read must succeed under 1000ms budget");
+            assert_eq!(cpu.name, "Intel Core i7-3770K");
+            child.send_quit();
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn sidecar_spawn_sets_above_normal_priority() {
+            use crate::process_priority::test_hooks::{install, RecordingSetter};
+            use std::sync::Arc;
+
+            let _lock = ps_test_lock();
+            let recorder = Arc::new(RecordingSetter::new());
+            let _hook = install(Arc::clone(&recorder));
+            let child = LhmChild::spawn_command(fake_sidecar_command()).expect("spawn");
+            assert_eq!(
+                recorder.call_count(),
+                1,
+                "spawn must request ABOVE_NORMAL once"
+            );
+            drop(child);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn sidecar_respawn_sets_above_normal_priority() {
+            use crate::process_priority::test_hooks::{install, RecordingSetter};
+            use std::sync::Arc;
+
+            let _lock = ps_test_lock();
+            let recorder = Arc::new(RecordingSetter::new());
+            let _hook = install(Arc::clone(&recorder));
+            let mut child = LhmChild::spawn_command(fake_sidecar_command()).expect("spawn");
+            assert_eq!(recorder.call_count(), 1);
+            child.kill_and_wait();
+            assert!(child.needs_respawn());
+            let replacement = LhmChild::spawn_command(fake_sidecar_command()).expect("respawn");
+            assert_eq!(
+                recorder.call_count(),
+                2,
+                "respawn must request ABOVE_NORMAL again"
+            );
+            drop(replacement);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn sidecar_spawn_survives_priority_set_failure() {
+            use crate::process_priority::test_hooks::{install, RecordingSetter};
+            use std::sync::Arc;
+
+            let _lock = ps_test_lock();
+            let mut recorder = RecordingSetter::new();
+            recorder.fail = true;
+            let recorder = Arc::new(recorder);
+            let _hook = install(Arc::clone(&recorder));
+            let child = LhmChild::spawn_command(fake_sidecar_command()).expect("spawn despite priority failure");
+            assert_eq!(recorder.call_count(), 1);
+            drop(child);
+        }
+
+        #[test]
+        fn first_read_760ms_succeeds_and_sets_ready() {
+            let _lock = ps_test_lock();
+            let mut child = LhmChild::spawn_command(slow_sidecar_file_command(760)).expect("spawn");
+            std::thread::sleep(fake_child_startup_delay());
+            let cpu = child.request_read().expect("760ms first read");
+            assert_eq!(cpu.name, "Intel Core i7-3770K");
+            assert!(child.ready, "successful read must mark sidecar ready");
+            assert!(!child.broken);
+            child.send_quit();
+        }
+
+        #[test]
         fn slow_startup_within_grace_succeeds_without_broken() {
             let _lock = ps_test_lock();
-            let mut child = LhmChild::spawn_command(slow_sidecar_command(1500)).expect("spawn");
-            let first = child.request_read();
-            match first {
-                Err(LhmClientError::Starting) => {}
-                Ok(_) => {}
-                Err(err) => panic!("unexpected: {err}"),
-            }
+            let mut child =
+                LhmChild::spawn_command(slow_sidecar_file_command(1000)).expect("spawn");
+            std::thread::sleep(fake_child_startup_delay());
+            let cpu = child
+                .request_read()
+                .expect("slow first read within startup timeout");
+            assert_eq!(cpu.name, "Intel Core i7-3770K");
             assert!(
                 !child.broken,
-                "timeout during startup grace must not mark broken"
+                "slow startup must not mark broken before grace expires"
             );
-            let mut cpu = None;
-            for _ in 0..8 {
-                match child.request_read() {
-                    Ok(parsed) => {
-                        cpu = Some(parsed);
-                        break;
-                    }
-                    Err(LhmClientError::Starting) => {
-                        std::thread::sleep(Duration::from_millis(400));
-                    }
-                    Err(err) => panic!("read after grace: {err}"),
-                }
-            }
-            let cpu = cpu.expect("slow sidecar should answer within startup grace");
+            assert!(child.ready);
+            child.send_quit();
+        }
+
+        #[test]
+        fn second_request_while_not_ready_discards_late_startup_reply() {
+            let _lock = ps_test_lock();
+            let mut child = LhmChild::spawn_command(stale_late_first_read_sidecar_command(3200))
+                .expect("spawn");
+            assert!(!child.ready);
+            assert!(matches!(
+                child.request_read(),
+                Err(LhmClientError::Starting)
+            ));
+            assert!(!child.ready);
+            std::thread::sleep(Duration::from_millis(1500));
+            let cpu = child
+                .request_read()
+                .expect("second read must ignore stale late line");
             assert_eq!(cpu.name, "Intel Core i7-3770K");
+            assert!(child.ready);
             assert!(!child.broken);
             child.send_quit();
         }
