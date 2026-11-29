@@ -1,0 +1,9 @@
+/* Base document chrome — HW-03 */
+
+html,
+body {
+  background: transparent;
+  margin: 0;
+  user-select: none;
+  overflow: hidden;
+}
