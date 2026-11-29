@@ -218,6 +218,7 @@ impl RealCpuSource {
             }
             Err(err) => {
                 log::debug!("lhm read failed: {err}");
+                self.pawnio_driver_unavailable = false;
                 self.ingest_lhm_failure();
                 self.lhm_health.apply_reading(None);
                 if self.lhm_health.is_latched() {

@@ -1,5 +1,6 @@
 using System;
-using System.Reflection;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using LhmPawnIo = LibreHardwareMonitor.PawnIo.PawnIo;
 
 namespace LhmReader;
@@ -8,9 +9,19 @@ namespace LhmReader;
 public static class PawnIoDriverProbe
 {
     public const string UnavailableError = "PawnIO driver unavailable";
+    private const string DevicePath = @"\\?\GLOBALROOT\Device\PawnIO";
+    private const uint ReadWrite = 3;
+    private const uint ShareReadWrite = 3;
+    private const uint OpenExisting = 3;
+    private const uint FileAttributeNormal = 0x80;
 
     /// <summary>When set, overrides <see cref="IsDriverLoaded"/> (unit tests only).</summary>
-    public static bool? TestOverrideIsLoaded { get; set; }
+    internal static bool? TestOverrideIsLoaded { get; set; }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
 
     public static bool IsDriverLoaded()
     {
@@ -24,24 +35,8 @@ public static class PawnIoDriverProbe
             return false;
         }
 
-        var pawn = CreateDriverProbe();
-        try
-        {
-            return pawn.IsLoaded;
-        }
-        finally
-        {
-            pawn.Close();
-        }
-    }
-
-    private static LhmPawnIo CreateDriverProbe()
-    {
-        return (LhmPawnIo)Activator.CreateInstance(
-            typeof(LhmPawnIo),
-            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.CreateInstance,
-            binder: null,
-            args: new object?[] { null },
-            culture: null)!;
+        using var handle = CreateFileW(DevicePath, ReadWrite, ShareReadWrite, IntPtr.Zero,
+            OpenExisting, FileAttributeNormal, IntPtr.Zero);
+        return !handle.IsInvalid;
     }
 }

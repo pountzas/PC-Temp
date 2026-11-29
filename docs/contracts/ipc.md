@@ -31,6 +31,8 @@ TypeScript wrappers live in `src/ipc/commands.ts`; Rust handlers in `src-tauri/s
 
 Field-for-field match with spec §6 except **no GPU power field anywhere**. Nullable readings stay `null` in JSON on both sides. Types: `src/ipc/types.ts`, `src-tauri/src/ipc/types.rs`.
 
+`cpu.pawnioDriverUnavailable: boolean` — when `true`, the LHM sidecar could not read CPU sensors because the PawnIO kernel driver is not loaded (package/core temps and clocks are absent; load may still be present from `sysinfo`). When PawnIO is installed and the driver is loaded, this field is `false` and CPU temps are present.
+
 Fixtures for mocks and tests: `src/ipc/fixtures/*.json`.
 
 ## Settings
