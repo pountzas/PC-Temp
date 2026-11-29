@@ -50,7 +50,7 @@ function assertFixtureData(name: FixtureName) {
       expect(screen.getByTestId("cpu-temp").textContent).toContain("52");
       break;
     case "no-pawnio":
-      expect(screen.getByTestId("cpu-temp").textContent).toContain("—");
+      expect(screen.getByTestId("cpu-temp").textContent).toContain("N/A");
       expect(fixture.cpu.loadPct).toBe(41);
       break;
     default: {
@@ -111,11 +111,10 @@ describe("App integration (mock emitter + fixtures)", () => {
     expect(container.querySelector(".compact-panel.is-hot")).toBeTruthy();
   });
 
-  it("renders em dash placeholders for no-pawnio fixture", async () => {
+  it("renders driver-unavailable placeholders for no-pawnio fixture", async () => {
     await renderAppWithFixture("no-pawnio");
-    expect(screen.getByTestId("compact-footer-left").textContent).toContain(
-      "—",
-    );
+    const cpuTemp = screen.getByTestId("cpu-temp");
+    expect(cpuTemp.textContent).toContain("N/A");
   });
 
   it("formats temperatures in Fahrenheit when units are F", async () => {

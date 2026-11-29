@@ -33,6 +33,7 @@ export type CpuSnapshot = {
   baseClockMHz: 3500;
   cores: CpuCoreReading[];
   threads?: CpuThreadReading[];
+  pawnioDriverUnavailable: boolean;
 };
 
 export type GpuSnapshot = {

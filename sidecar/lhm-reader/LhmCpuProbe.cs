@@ -47,6 +47,11 @@ internal sealed class LhmCpuProbe : IDisposable
             Open();
         }
 
+        if (!PawnIoDriverProbe.IsDriverLoaded())
+        {
+            throw new PawnIoDriverUnavailableException();
+        }
+
         _computer.Accept(new UpdateVisitor());
 
         IHardware? cpu = null;

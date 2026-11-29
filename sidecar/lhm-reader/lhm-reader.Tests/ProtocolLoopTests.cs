@@ -81,6 +81,25 @@ public sealed class ProtocolLoopTests
     }
 
     [Fact]
+    public void pawnio_unavailable_writes_protocol_error_not_ok_true()
+    {
+        var input = new StringReader("{\"cmd\":\"read\"}\n{\"cmd\":\"quit\"}\n");
+        var output = new StringWriter();
+        var exit = ProtocolLoop.Run(
+            input,
+            output,
+            TextWriter.Null,
+            () => throw new PawnIoDriverUnavailableException());
+        Assert.Equal(0, exit);
+        var line = output.ToString().Split('\n')[0];
+        using var doc = JsonDocument.Parse(line);
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(
+            PawnIoDriverProbe.UnavailableError,
+            doc.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public void successful_read_writes_ok_true_line()
     {
         var input = new StringReader("{\"cmd\":\"read\"}\n{\"cmd\":\"quit\"}\n");

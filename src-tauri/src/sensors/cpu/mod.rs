@@ -4,6 +4,7 @@ mod lhm_client;
 mod lhm_measure;
 mod load;
 
+use crate::ipc::lhm_protocol::PAWNIO_DRIVER_UNAVAILABLE;
 use crate::ipc::types::{CpuCoreReading, CpuSnapshot, CpuThreadReading};
 #[cfg(test)]
 use crate::sensors::source::LhmCoreResponse;
@@ -35,6 +36,7 @@ pub struct RealCpuSource {
     core_load: [FailureTracker<f64>; 4],
     load_override: Option<CpuLoadReading>,
     lhm_respawn_countdown: u32,
+    pawnio_driver_unavailable: bool,
     #[cfg(test)]
     test_lhm_respawn_queue: std::cell::RefCell<Vec<Box<dyn LhmReader>>>,
     #[cfg(test)]
@@ -63,6 +65,7 @@ impl RealCpuSource {
             core_load: std::array::from_fn(|_| FailureTracker::new()),
             load_override: None,
             lhm_respawn_countdown: 0,
+            pawnio_driver_unavailable: false,
             #[cfg(test)]
             test_lhm_respawn_queue: std::cell::RefCell::new(Vec::new()),
             #[cfg(test)]
@@ -192,11 +195,26 @@ impl RealCpuSource {
         };
         match lhm.read() {
             Ok(cpu) => {
+                self.pawnio_driver_unavailable = false;
                 self.lhm_health.apply_reading(Some(()));
                 self.ingest_lhm(cpu);
             }
             Err(lhm_client::LhmClientError::Starting) => {
                 log::debug!("lhm still starting");
+            }
+            Err(lhm_client::LhmClientError::Sidecar(ref msg))
+                if msg == PAWNIO_DRIVER_UNAVAILABLE =>
+            {
+                log::debug!("lhm pawnio driver unavailable");
+                self.pawnio_driver_unavailable = true;
+                self.ingest_lhm_failure();
+                self.lhm_health.apply_reading(None);
+                if self.lhm_health.is_latched() {
+                    #[cfg(feature = "lhm-measure")]
+                    lhm_measure::write("lhm_health latch");
+                    self.lhm = None;
+                    self.lhm_respawn_countdown = LHM_RESPAWN_POLL_INTERVAL;
+                }
             }
             Err(err) => {
                 log::debug!("lhm read failed: {err}");
@@ -262,6 +280,7 @@ impl CpuSource for RealCpuSource {
             base_clock_mhz: BASE_CLOCK_MHZ,
             cores,
             threads: Some(threads),
+            pawnio_driver_unavailable: self.pawnio_driver_unavailable,
         };
 
         CpuReading { snapshot }
@@ -471,6 +490,26 @@ mod real_cpu_tests {
             assert!(snap.package_temp_c.is_none());
             assert_eq!(snap.load_pct, Some(34.0));
         }
+    }
+
+    struct PawnIoUnavailableLhm;
+
+    impl LhmReader for PawnIoUnavailableLhm {
+        fn read(&mut self) -> Result<LhmCpuResponse, lhm_client::LhmClientError> {
+            Err(lhm_client::LhmClientError::Sidecar(
+                PAWNIO_DRIVER_UNAVAILABLE.into(),
+            ))
+        }
+    }
+
+    #[test]
+    fn pawnio_unavailable_sets_snapshot_flag_and_treats_as_sidecar_error() {
+        let mut cpu = RealCpuSource::with_lhm(Some(Box::new(PawnIoUnavailableLhm)));
+        cpu.load_override = Some(compact_load());
+        let snap = cpu.read().snapshot;
+        assert!(snap.pawnio_driver_unavailable);
+        assert!(snap.package_temp_c.is_none());
+        assert_eq!(snap.load_pct, Some(34.0));
     }
 
     #[test]

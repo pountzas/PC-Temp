@@ -24,14 +24,17 @@ function formatBaseGhzText(mhz: number): string {
 
 export function CpuSection({ tick, units }: CpuSectionProps) {
   const { cpu, history, intervalMs } = tick;
+  const nullOpts = { pawnioDriverUnavailable: cpu.pawnioDriverUnavailable };
   const model = `${cpu.name} · ${formatCoreThreadLabel(cpu)}`;
   const clockRight =
-    cpu.clockMHz === null ? "—" : `${formatGhz(cpu.clockMHz)} GHz`;
+    cpu.clockMHz === null
+      ? formatGhz(null, nullOpts)
+      : `${formatGhz(cpu.clockMHz)} GHz`;
   const clockRightColor =
     cpu.clockMHz === null ? "var(--color-faint)" : "var(--color-text)";
 
-  const packageText = formatTemp(cpu.packageTempC, units);
-  const powerText = formatNull(cpu.packagePowerW);
+  const packageText = formatTemp(cpu.packageTempC, units, nullOpts);
+  const powerText = formatNull(cpu.packagePowerW, nullOpts);
   const baseText = formatBaseGhzText(cpu.baseClockMHz);
 
   const sparkValues = sliceHistory(history.cpuLoad, intervalMs);
@@ -75,6 +78,19 @@ export function CpuSection({ tick, units }: CpuSectionProps) {
           >
             {model}
           </span>
+          {cpu.pawnioDriverUnavailable ? (
+            <span
+              style={{
+                fontFamily: "var(--font-sans)",
+                fontSize: 10,
+                lineHeight: "12px",
+                color: "var(--color-warm)",
+              }}
+              data-testid="pawnio-driver-unavailable"
+            >
+              PawnIO driver unavailable
+            </span>
+          ) : null}
         </div>
         <span
           style={{
@@ -123,7 +139,12 @@ export function CpuSection({ tick, units }: CpuSectionProps) {
 
       <div style={{ display: "flex", justifyContent: "space-between" }}>
         {cores.map((core) => (
-          <CoreCell key={core.index} core={core} units={units} />
+          <CoreCell
+            key={core.index}
+            core={core}
+            units={units}
+            pawnioDriverUnavailable={cpu.pawnioDriverUnavailable}
+          />
         ))}
       </div>
 

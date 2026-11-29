@@ -21,6 +21,7 @@ const CPU_KEYS = [
   "name",
   "packagePowerW",
   "packageTempC",
+  "pawnioDriverUnavailable",
   "threads",
 ];
 const CORE_KEYS = ["clockMHz", "index", "loadPct", "tempC"];

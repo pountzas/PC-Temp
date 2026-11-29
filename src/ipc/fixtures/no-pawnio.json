@@ -8,6 +8,7 @@
     "packagePowerW": null,
     "clockMHz": null,
     "baseClockMHz": 3500,
+    "pawnioDriverUnavailable": true,
     "cores": [
       { "index": 0, "tempC": null, "loadPct": 35, "clockMHz": null },
       { "index": 1, "tempC": null, "loadPct": 42, "clockMHz": null },

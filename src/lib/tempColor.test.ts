@@ -13,6 +13,7 @@ const emptyTick: SensorTick = {
     clockMHz: null,
     baseClockMHz: 3500,
     cores: [],
+    pawnioDriverUnavailable: false,
   },
   gpu: {
     name: "",

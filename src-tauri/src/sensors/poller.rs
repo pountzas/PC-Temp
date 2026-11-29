@@ -176,6 +176,7 @@ fn failed_cpu_reading() -> CpuReading {
             base_clock_mhz: 0,
             cores: Vec::new(),
             threads: None,
+            pawnio_driver_unavailable: false,
         },
     }
 }

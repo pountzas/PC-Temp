@@ -87,6 +87,10 @@ public static class ProtocolLoop
 
             WriteLine(output, ProtocolJson.SerializeSuccess(snapshot));
         }
+        catch (PawnIoDriverUnavailableException)
+        {
+            WriteLine(output, ProtocolJson.SerializeError(PawnIoDriverProbe.UnavailableError));
+        }
         catch (Exception ex)
         {
             errorLog.WriteLine(ex);
