@@ -4,10 +4,10 @@ import { TempBar } from "./TempBar";
 
 describe("TempBar", () => {
   it("null renders track only", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <TempBar width={100} tempC={null} level="normal" />,
     );
-    expect(html).not.toContain('data-testid="temp-bar-fill"');
+    expect(view).not.toContain('data-testid="temp-bar-fill"');
   });
 
   it("clamps fill to 0..100 °C", () => {
@@ -20,10 +20,10 @@ describe("TempBar", () => {
   });
 
   it("uses level fill + glow colour", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <TempBar width={100} tempC={88} level="warn" />,
     );
-    expect(html).toContain("background:var(--color-warm)");
-    expect(html).toContain("0 0 8px var(--color-warm)");
+    expect(view).toContain("background:var(--color-warm)");
+    expect(view).toContain("0 0 8px var(--color-warm)");
   });
 });

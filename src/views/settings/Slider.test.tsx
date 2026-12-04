@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Slider } from "./Slider";
 
 describe("Slider", () => {
   afterEach(() => {
-    cleanup();
     vi.useRealTimers();
   });
 

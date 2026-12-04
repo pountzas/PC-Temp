@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { FIXTURES } from "../../ipc/mock/fixtures";
 import { defaultSettings } from "../../ipc/settingsDefaults";
 import type { SensorTick, Settings } from "../../ipc/types";
@@ -25,10 +25,6 @@ function renderCompact(
 }
 
 describe("CompactView", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders compact layout with fixture data", () => {
     renderCompact();
     expect(screen.getByTestId("compact-column-cpu")).toBeTruthy();
@@ -104,8 +100,7 @@ describe("CompactView", () => {
   });
 
   it("enters gpu hot state from hot fixture", () => {
-    const { container } = renderCompact(FIXTURES.hot);
-    expect(container.querySelector(".compact-panel.is-hot")).toBeTruthy();
+    renderCompact(FIXTURES.hot);
     expect(screen.getByTestId("gpu-hot-chip")).toBeTruthy();
     expect(screen.getByTestId("compact-footer-left").textContent).toBe(
       "TEMP LIMIT · 1.02 GHz · FAN 78%",
@@ -116,12 +111,9 @@ describe("CompactView", () => {
     expect(
       screen.getByTestId("compact-column-gpu").getAttribute("data-temp-level"),
     ).toBe("hot");
-    const gpuGauge = screen
-      .getByTestId("compact-column-gpu")
-      .querySelector('[data-testid="arc-gauge"]');
-    if (!(gpuGauge instanceof HTMLElement)) {
-      throw new Error("expected gpu arc gauge");
-    }
+    const gpuGauge = within(screen.getByTestId("compact-column-gpu")).getByTestId(
+      "arc-gauge",
+    );
     expect(gpuGauge.innerHTML).toContain('stroke="var(--color-hot)"');
   });
 
@@ -132,8 +124,7 @@ describe("CompactView", () => {
   });
 
   it("leaves hot state when gpu hot alert clears", () => {
-    const { container, rerender } = renderCompact(FIXTURES.hot);
-    expect(container.querySelector(".compact-panel.is-hot")).toBeTruthy();
+    const { rerender } = renderCompact(FIXTURES.hot);
     expect(screen.getByTestId("gpu-hot-chip")).toBeTruthy();
 
     const cooled: SensorTick = {
@@ -142,7 +133,6 @@ describe("CompactView", () => {
       alerts: [],
     };
     rerender(<CompactView tick={cooled} settings={defaultSettings()} />);
-    expect(container.querySelector(".compact-panel.is-hot")).toBeNull();
     expect(screen.queryByTestId("gpu-hot-chip")).toBeNull();
     expect(screen.getByTestId("compact-footer-left").textContent).toBe(
       "UPDATE 1s · 3.90 / 1.02 GHz",

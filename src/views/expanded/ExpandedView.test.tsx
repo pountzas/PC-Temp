@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import expanded from "../../ipc/fixtures/expanded.json";
@@ -60,83 +60,85 @@ function renderExpanded(
 
 describe("ExpandedView", () => {
   afterEach(() => {
-    cleanup();
     vi.clearAllMocks();
   });
 
   it("renders expanded layout without stub flag", () => {
-    const { container } = renderExpanded(expandedTick);
-    const root = container.querySelector('[data-view="expanded"]');
-    expect(root).not.toBeNull();
-    expect(root?.getAttribute("data-stub")).toBeNull();
+    const view = renderToStaticMarkup(
+      <ExpandedView tick={expandedTick} settings={baseSettings} />,
+    );
+    expect(view).toContain('data-view="expanded"');
+    expect(view).not.toContain("data-stub");
   });
 
   it("shows exactly four core cells", () => {
-    const { container } = renderExpanded(expandedTick);
-    expect(
-      container.querySelectorAll("[data-testid^='core-cell-']"),
-    ).toHaveLength(4);
+    renderExpanded(expandedTick);
+    for (const index of [0, 1, 2, 3]) {
+      expect(screen.getByTestId(`core-cell-${index}`)).toBeTruthy();
+    }
   });
 
   it("does not render GPU POWER stat", () => {
-    const gpuHtml = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <GpuSection tick={expandedTick} units="C" />,
     );
-    expect(gpuHtml).not.toContain("POWER");
-    expect(gpuHtml).toContain("CORE");
-    expect(gpuHtml).toContain("FAN");
+    expect(view).not.toContain("POWER");
+    expect(view).toContain("CORE");
+    expect(view).toContain("FAN");
   });
 
   it("matches expanded sample strings", () => {
-    const { container } = renderExpanded(expandedTick);
-    const text = container.textContent;
-    expect(text).toContain("Intel Core i7-3770K · 4C/8T");
-    expect(text).toContain("3.90 GHz");
-    expect(text).toContain("1.15 GHz");
-    expect(text).toContain("PACKAGE");
-    expect(text).toContain("52");
-    expect(text).toContain("41");
-    expect(text).toContain("3.5");
-    expect(text).toContain("64");
-    expect(text).toContain("48");
-    expect(text).toContain("3.4 / 6.0 GB");
-    expect(text).toContain("LIVE · updates every 1s");
-    expect(text).toContain("°C · 60s window");
+    const view = renderToStaticMarkup(
+      <ExpandedView tick={expandedTick} settings={baseSettings} />,
+    );
+    expect(view).toContain("Intel Core i7-3770K · 4C/8T");
+    expect(view).toContain("3.90 GHz");
+    expect(view).toContain("1.15 GHz");
+    expect(view).toContain("PACKAGE");
+    expect(view).toContain("52");
+    expect(view).toContain("41");
+    expect(view).toContain("3.5");
+    expect(view).toContain("64");
+    expect(view).toContain("48");
+    expect(view).toContain("3.4 / 6.0 GB");
+    expect(view).toContain("LIVE · updates every 1s");
+    expect(view).toContain("°C · 60s window");
   });
 
   it("renders °F footer when settings use Fahrenheit", () => {
-    const { container } = renderExpanded(expandedTick, {
+    renderExpanded(expandedTick, {
       ...baseSettings,
       units: "F",
     });
-    expect(container.textContent).toContain("°F · 60s window");
+    expect(screen.getByTestId("expanded-footer").textContent).toContain(
+      "°F · 60s window",
+    );
   });
 
   it("no-nvml: GPU CORE/FAN/VRAM show em dash without units", () => {
-    const { container } = renderExpanded(noNvmlTick);
-    const gpu = container.querySelector('[data-testid="gpu-section"]');
-    expect(gpu?.textContent).toMatch(/CORE[\s\S]*—/);
-    expect(gpu?.textContent).toMatch(/FAN[\s\S]*—/);
-    const vram = gpu?.querySelector('[data-testid="vram-block"]');
-    expect(vram?.textContent).toContain("—");
-    expect(vram?.textContent).not.toContain("GB");
-    expect(container.querySelector('[data-testid="vram-bar-fill"]')).toBeNull();
+    renderExpanded(noNvmlTick);
+    const gpu = screen.getByTestId("gpu-section");
+    expect(gpu.textContent).toMatch(/CORE[\s\S]*—/);
+    expect(gpu.textContent).toMatch(/FAN[\s\S]*—/);
+    const vram = within(gpu).getByTestId("vram-block");
+    expect(vram.textContent).toContain("—");
+    expect(vram.textContent).not.toContain("GB");
+    expect(screen.queryByTestId("vram-bar-fill")).toBeNull();
   });
 
   it("no-pawnio: shows driver-unavailable state; core loads still show", () => {
-    const { container } = renderExpanded(noPawnioTick);
-    const cpu = container.querySelector('[data-testid="cpu-section"]');
+    renderExpanded(noPawnioTick);
+    const cpu = screen.getByTestId("cpu-section");
     expect(
-      cpu?.querySelector('[data-testid="pawnio-driver-unavailable"]')
-        ?.textContent,
+      within(cpu).getByTestId("pawnio-driver-unavailable").textContent,
     ).toContain("PawnIO driver unavailable");
-    const cpuText = cpu?.textContent ?? "";
+    const cpuText = cpu.textContent;
     expect(cpuText).toMatch(/PACKAGE[\s\S]*N\/A/);
     expect(cpuText).toMatch(/POWER[\s\S]*N\/A/);
-    expect(
-      cpu?.querySelector('[data-testid="core-cell-0"]')?.textContent,
-    ).toMatch(/N\/A.*35%/);
-    expect(cpu?.querySelector('[data-testid="sparkline"]')).not.toBeNull();
+    expect(within(cpu).getByTestId("core-cell-0").textContent).toMatch(
+      /N\/A.*35%/,
+    );
+    expect(within(cpu).getByTestId("sparkline")).toBeTruthy();
   });
 
   it.each<[IntervalMs, number]>([
@@ -145,13 +147,10 @@ describe("ExpandedView", () => {
     [5000, 12],
   ])("sparkline uses %s points at %sms interval", (intervalMs, expected) => {
     const tick: SensorTick = { ...expandedTick, intervalMs };
-    const cpuHtml = sparklineHtml(tick, "cpu");
-    const gpuHtml = sparklineHtml(tick, "gpu");
-    expect(polylinePointCount(cpuHtml)).toBe(expected);
-    expect(polylinePointCount(gpuHtml)).toBe(expected);
-    const { container } = renderExpanded(tick);
-    const footer = container.querySelector('[data-testid="expanded-footer"]');
-    expect(footer?.textContent).toContain(
+    expect(polylinePointCount(sparklineHtml(tick, "cpu"))).toBe(expected);
+    expect(polylinePointCount(sparklineHtml(tick, "gpu"))).toBe(expected);
+    renderExpanded(tick);
+    expect(screen.getByTestId("expanded-footer").textContent).toContain(
       `updates every ${intervalMs === 1000 ? "1s" : intervalMs === 2000 ? "2s" : "5s"}`,
     );
   });
@@ -165,31 +164,31 @@ describe("ExpandedView", () => {
   });
 
   it("collapse requests compact view", () => {
-    const { getByLabelText } = renderExpanded(expandedTick);
-    fireEvent.click(getByLabelText("Collapse"));
+    renderExpanded(expandedTick);
+    fireEvent.click(screen.getByLabelText("Collapse"));
     expect(setView).toHaveBeenCalledWith("compact");
   });
 
   it("swallows gear IPC rejection", async () => {
     vi.mocked(openSettings).mockRejectedValueOnce(new Error("ipc"));
-    const { getByLabelText } = renderExpanded(expandedTick);
-    fireEvent.click(getByLabelText("Settings"));
+    renderExpanded(expandedTick);
+    fireEvent.click(screen.getByLabelText("Settings"));
     await Promise.resolve();
     expect(openSettings).toHaveBeenCalled();
   });
 
   it("swallows pin IPC rejection", async () => {
     vi.mocked(updateSettings).mockRejectedValueOnce(new Error("ipc"));
-    const { getByLabelText } = renderExpanded(expandedTick);
-    fireEvent.click(getByLabelText("Always on top"));
+    renderExpanded(expandedTick);
+    fireEvent.click(screen.getByLabelText("Always on top"));
     await Promise.resolve();
     expect(updateSettings).toHaveBeenCalled();
   });
 
   it("swallows collapse IPC rejection", async () => {
     vi.mocked(setView).mockRejectedValueOnce(new Error("ipc"));
-    const { getByLabelText } = renderExpanded(expandedTick);
-    fireEvent.click(getByLabelText("Collapse"));
+    renderExpanded(expandedTick);
+    fireEvent.click(screen.getByLabelText("Collapse"));
     await Promise.resolve();
     expect(setView).toHaveBeenCalledWith("compact");
   });

@@ -6,7 +6,7 @@ import { CompactColumn } from "./CompactColumn";
 describe("CompactColumn", () => {
   it("renders compact fixture load and model names", () => {
     const tick = FIXTURES.compact;
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <>
         <CompactColumn
           component="cpu"
@@ -26,17 +26,17 @@ describe("CompactColumn", () => {
         />
       </>,
     );
-    expect(html).toContain("i7-3770K");
-    expect(html).toContain("GTX 980 Ti");
-    expect(html).toContain(">52<");
-    expect(html).toContain(">64<");
-    expect(html).toContain(">34<");
-    expect(html).toContain(">58<");
+    expect(view).toContain("i7-3770K");
+    expect(view).toContain("GTX 980 Ti");
+    expect(view).toContain(">52<");
+    expect(view).toContain(">64<");
+    expect(view).toContain(">34<");
+    expect(view).toContain(">58<");
   });
 
   it("shows em dash for null CPU temp and omits bar fill", () => {
     const tick = FIXTURES["no-pawnio"];
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <CompactColumn
         component="cpu"
         loadPct={tick.cpu.loadPct}
@@ -46,15 +46,15 @@ describe("CompactColumn", () => {
         tick={tick}
       />,
     );
-    expect(html).toContain("—");
-    expect(html).not.toContain('data-testid="temp-bar-fill"');
-    expect(html).not.toContain(">0<");
-    expect(html).toContain(">41<");
+    expect(view).toContain("—");
+    expect(view).not.toContain('data-testid="temp-bar-fill"');
+    expect(view).not.toContain(">0<");
+    expect(view).toContain(">41<");
   });
 
   it("uses warm colour when tick alerts mark gpu warn", () => {
     const tick = FIXTURES.warn;
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <CompactColumn
         component="gpu"
         loadPct={tick.gpu.loadPct}
@@ -64,13 +64,13 @@ describe("CompactColumn", () => {
         tick={tick}
       />,
     );
-    expect(html).toContain('data-temp-level="warn"');
-    expect(html).toContain("color:var(--color-warm)");
+    expect(view).toContain('data-temp-level="warn"');
+    expect(view).toContain("color:var(--color-warm)");
   });
 
   it("uses hot colour when tick alerts mark gpu hot", () => {
     const tick = FIXTURES.hot;
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <CompactColumn
         component="gpu"
         loadPct={tick.gpu.loadPct}
@@ -80,7 +80,7 @@ describe("CompactColumn", () => {
         tick={tick}
       />,
     );
-    expect(html).toContain('data-temp-level="hot"');
-    expect(html).toContain("color:var(--color-hot)");
+    expect(view).toContain('data-temp-level="hot"');
+    expect(view).toContain("color:var(--color-hot)");
   });
 });

@@ -4,10 +4,10 @@ import { PrimitivesDemo } from "./PrimitivesDemo";
 
 describe("PrimitivesDemo", () => {
   it("renders showcase markup", () => {
-    const html = renderToStaticMarkup(<PrimitivesDemo />);
-    expect(html).toContain('data-testid="primitives-demo"');
-    expect(html).toContain('data-testid="arc-gauge"');
-    expect(html).toContain('data-testid="temp-bar"');
-    expect(html).toContain('data-testid="sparkline"');
+    const view = renderToStaticMarkup(<PrimitivesDemo />);
+    expect(view).toContain('data-testid="primitives-demo"');
+    expect(view).toContain('data-testid="arc-gauge"');
+    expect(view).toContain('data-testid="temp-bar"');
+    expect(view).toContain('data-testid="sparkline"');
   });
 });
