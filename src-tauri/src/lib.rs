@@ -8,7 +8,7 @@ mod state;
 mod tray;
 mod window;
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod integration_test;
 
 use ipc::commands::{

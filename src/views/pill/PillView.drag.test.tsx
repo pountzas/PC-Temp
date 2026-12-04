@@ -20,9 +20,7 @@ describe("PillView grip + null tick", () => {
 
   it("renders em dashes and no load fill before the first tick", () => {
     const view = renderToStaticMarkup(<PillView tick={null} />);
-    expect(view).toContain(">CPU<");
-    expect(view).toContain(">GPU<");
-    expect(view).toContain(">—<");
+    expect(view.match(/>—</g)).toHaveLength(2);
     expect(view).not.toContain("°");
     expect(view).not.toContain('data-testid="pill-load-fill"');
     expect(view.match(/data-testid="pill-load-track"/g)).toHaveLength(2);

@@ -435,7 +435,7 @@ mod tests {
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_support {
     use super::*;
     use crate::ipc::types::Pct;

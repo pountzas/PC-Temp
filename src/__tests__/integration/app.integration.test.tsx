@@ -109,6 +109,7 @@ describe("App integration (mock emitter + fixtures)", () => {
 
   it("shows GPU hot state from hot fixture", async () => {
     await renderAppWithFixture("hot");
+    expect(screen.getByTestId("compact-panel").className).toContain("is-hot");
     expect(screen.getByTestId("gpu-hot-chip")).toBeTruthy();
     expect(
       screen.getByTestId("compact-column-gpu").getAttribute("data-temp-level"),

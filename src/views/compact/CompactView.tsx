@@ -64,7 +64,13 @@ export function CompactView({ tick, settings }: CompactViewProps) {
 
   return (
     <section data-view="compact">
-      <Panel padding={14} className={panelClass} style={panelStyle}>
+      <Panel
+        padding={14}
+        className={panelClass}
+        style={panelStyle}
+        testId="compact-panel"
+        hot={gpuHot}
+      >
         <Header
           chip={gpuHot ? <HotChip /> : undefined}
           buttons={[
