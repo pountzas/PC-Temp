@@ -110,9 +110,9 @@ describe("App integration (mock emitter + fixtures)", () => {
   it("shows GPU hot state from hot fixture", async () => {
     await renderAppWithFixture("hot");
     expect(screen.getByTestId("gpu-hot-chip")).toBeTruthy();
-    expect(screen.getByTestId("compact-column-gpu").getAttribute("data-temp-level")).toBe(
-      "hot",
-    );
+    expect(
+      screen.getByTestId("compact-column-gpu").getAttribute("data-temp-level"),
+    ).toBe("hot");
   });
 
   it("renders driver-unavailable placeholders for no-pawnio fixture", async () => {
@@ -128,7 +128,7 @@ describe("App integration (mock emitter + fixtures)", () => {
     await waitFor(() => {
       const cpuTemp = screen.getByTestId("cpu-temp");
       expect(cpuTemp.textContent).toMatch(/126[\s\S]*°F|°F[\s\S]*126/);
-    });;
+    });
   });
 
   it("startMockSensorEmitter delivers a pinned warn fixture", () => {

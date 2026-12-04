@@ -111,9 +111,9 @@ describe("CompactView", () => {
     expect(
       screen.getByTestId("compact-column-gpu").getAttribute("data-temp-level"),
     ).toBe("hot");
-    const gpuGauge = within(screen.getByTestId("compact-column-gpu")).getByTestId(
-      "arc-gauge",
-    );
+    const gpuGauge = within(
+      screen.getByTestId("compact-column-gpu"),
+    ).getByTestId("arc-gauge");
     expect(gpuGauge.innerHTML).toContain('stroke="var(--color-hot)"');
   });
 

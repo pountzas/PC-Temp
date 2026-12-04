@@ -36,15 +36,21 @@ describe("icons", () => {
     expect(staticMarkup(<IconGear />)).toContain(`d="${GEN_ICON.gearSpokes}"`);
 
     expect(staticMarkup(<IconExpand />)).toContain('d="M14 4h6v6M10 20H4v-6"');
-    expect(staticMarkup(<IconCollapse />)).toContain('d="M4 14h6v6M20 10h-6V4"');
+    expect(staticMarkup(<IconCollapse />)).toContain(
+      'd="M4 14h6v6M20 10h-6V4"',
+    );
 
-    expect(staticMarkup(<IconPin active />)).toContain('stroke="var(--color-cpu)"');
+    expect(staticMarkup(<IconPin active />)).toContain(
+      'stroke="var(--color-cpu)"',
+    );
     expect(staticMarkup(<IconPin active />)).toContain(`d="${GEN_ICON.pin}"`);
 
     expect(staticMarkup(<IconPin active={false} />)).toContain(
       'stroke="var(--color-muted)"',
     );
-    expect(staticMarkup(<IconPin active={false} />)).toContain(`d="${GEN_ICON.pin}"`);
+    expect(staticMarkup(<IconPin active={false} />)).toContain(
+      `d="${GEN_ICON.pin}"`,
+    );
 
     expect(staticMarkup(<IconClose />)).toContain('width="12"');
     expect(staticMarkup(<IconClose />)).toContain('stroke-width="2.2"');
