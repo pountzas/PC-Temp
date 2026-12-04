@@ -105,7 +105,6 @@ impl RealCpuSource {
             if let Some(reader) = queue.pop() {
                 self.lhm = Some(reader);
                 self.lhm_health.restart();
-                return;
             }
             // Unit tests inject readers via the queue; never spawn a real sidecar here.
         }
