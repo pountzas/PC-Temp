@@ -5,10 +5,10 @@ use pc_temp_lib::integration_test::{
 };
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
 
-static POLLER_SETTINGS_TEST_LOCK: Mutex<()> = Mutex::new(());
+static POLLER_SETTINGS_TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -72,9 +72,7 @@ fn gpu_alert_thresholds_warn_hot_and_hysteresis() {
 
 #[tokio::test(start_paused = true)]
 async fn poller_interval_change_1000_to_5000_shrinks_history_to_twelve() {
-    let _guard = POLLER_SETTINGS_TEST_LOCK
-        .lock()
-        .expect("poller settings test lock");
+    let _guard = POLLER_SETTINGS_TEST_LOCK.lock().await;
     let (dir, hydrated) = settings::temp_dir_with_interval(1000);
     settings::seed_memory(hydrated);
 
@@ -131,9 +129,7 @@ async fn poller_interval_change_1000_to_5000_shrinks_history_to_twelve() {
 
 #[tokio::test(start_paused = true)]
 async fn poller_gpu_alert_hysteresis_through_mock_source() {
-    let _guard = POLLER_SETTINGS_TEST_LOCK
-        .lock()
-        .expect("poller settings test lock");
+    let _guard = POLLER_SETTINGS_TEST_LOCK.lock().await;
     let state = poller::test_state();
     let state_loop = Arc::clone(&state);
     let (tx, rx) = mpsc::channel(8);
