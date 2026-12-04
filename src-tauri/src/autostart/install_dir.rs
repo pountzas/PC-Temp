@@ -71,7 +71,7 @@ pub fn ensure_autostart_install_dir(exe: &Path) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        for p in [dir, exe.as_ref()] {
+        for p in [dir, exe] {
             if untrusted_principal_can_write(p)? {
                 return Err(format!(
                     "refusing autostart: {} is writable by non-admin users; reinstall PC-Temp under Program Files",

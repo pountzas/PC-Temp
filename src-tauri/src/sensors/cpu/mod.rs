@@ -108,7 +108,6 @@ impl RealCpuSource {
                 return;
             }
             // Unit tests inject readers via the queue; never spawn a real sidecar here.
-            return;
         }
 
         #[cfg(all(not(test), not(feature = "lhm-measure")))]
