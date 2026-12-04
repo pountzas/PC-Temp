@@ -52,10 +52,7 @@ mod tests {
         let raw = r#"{"ok":false,"error":"PawnIO driver unavailable"}"#;
         let resp = parse_response(raw).expect("parse");
         assert!(!resp.ok);
-        assert_eq!(
-            resp.error.as_deref(),
-            Some(PAWNIO_DRIVER_UNAVAILABLE)
-        );
+        assert_eq!(resp.error.as_deref(), Some(PAWNIO_DRIVER_UNAVAILABLE));
     }
 
     #[test]

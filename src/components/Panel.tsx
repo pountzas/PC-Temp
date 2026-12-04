@@ -5,6 +5,10 @@ export type PanelProps = {
   children: ReactNode;
   className?: string;
   style?: CSSProperties;
+  /** Stable query target for compact/expanded panel contract tests. */
+  testId?: string;
+  /** When true, marks GPU thermal-limit panel chrome (see compact hot CSS). */
+  hot?: boolean;
 };
 
 const scanlineOverlay: CSSProperties = {
@@ -23,7 +27,14 @@ const bgLayer: CSSProperties = {
   opacity: "var(--panel-bg-alpha, 0)",
 };
 
-export function Panel({ padding, children, className, style }: PanelProps) {
+export function Panel({
+  padding,
+  children,
+  className,
+  style,
+  testId,
+  hot,
+}: PanelProps) {
   const shell: CSSProperties = {
     position: "relative",
     overflow: "hidden",
@@ -32,7 +43,12 @@ export function Panel({ padding, children, className, style }: PanelProps) {
   };
 
   return (
-    <div className={className} style={shell}>
+    <div
+      className={className}
+      style={shell}
+      data-testid={testId}
+      data-hot={hot ? "true" : undefined}
+    >
       <div aria-hidden style={bgLayer} data-testid="panel-bg-layer" />
       <div aria-hidden style={scanlineOverlay} />
       <div style={{ position: "relative" }}>{children}</div>

@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSettings } from "../../ipc/settingsDefaults";
 import type { Settings } from "../../ipc/types";
@@ -23,7 +17,6 @@ vi.mock("../../ipc/commands", () => ({
 
 describe("SettingsView", () => {
   afterEach(() => {
-    cleanup();
     vi.clearAllMocks();
     vi.useRealTimers();
   });

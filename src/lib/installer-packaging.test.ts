@@ -67,9 +67,7 @@ describe("Windows installer packaging (#21)", () => {
   it("install-pawnio downloads setup outside TEMP to an admin-only folder (#54)", () => {
     const ps1 = read("scripts/install-pawnio.ps1");
     expect(ps1).not.toMatch(/\$env:TEMP/i);
-    expect(ps1).toMatch(
-      /Join-Path\s+\$env:ProgramData\s+\([^)]*NewGuid\(\)/,
-    );
+    expect(ps1).toMatch(/Join-Path\s+\$env:ProgramData\s+\([^)]*NewGuid\(\)/);
     expect(ps1).not.toMatch(/PC-Temp\\pawnio-setup'/);
     expect(ps1).toMatch(/SetAccessRuleProtection\(\$true,\s*\$false\)/);
     expect(ps1).toMatch(/S-1-5-32-544/);
@@ -101,7 +99,9 @@ describe("Windows installer packaging (#21)", () => {
     expect(hooks).not.toMatch(/ExecWait[^`]*`schtasks\.exe /);
     expect(hooks).toMatch(/\$\{If\} \$0 == 56/);
     expect(hooks).toMatch(/nsExec::ExecToLog/);
-    expect(hooks).toMatch(/WARNING: PawnIO download failed release pin verification/);
+    expect(hooks).toMatch(
+      /WARNING: PawnIO download failed release pin verification/,
+    );
   });
 
   it("POSTINSTALL hardens install dir ACL under Program Files (#57)", () => {

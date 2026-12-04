@@ -4,7 +4,7 @@ import { PillPart } from "./PillPart";
 
 describe("PillPart", () => {
   it("renders compact sample CPU with gen.py bar width", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <PillPart
         label="CPU"
         accentVar="--color-cpu"
@@ -13,14 +13,14 @@ describe("PillPart", () => {
         units="C"
       />,
     );
-    expect(html).toContain("52°");
-    expect(html).toContain("width:10px");
-    expect(html).toContain("var(--color-cpu)");
-    expect(html).toContain("var(--color-text)");
+    expect(view).toContain("52°");
+    expect(view).toContain("width:10px");
+    expect(view).toContain("var(--color-cpu)");
+    expect(view).toContain("var(--color-text)");
   });
 
   it("null temp shows em dash without degree", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <PillPart
         label="GPU"
         accentVar="--color-gpu"
@@ -29,13 +29,13 @@ describe("PillPart", () => {
         units="C"
       />,
     );
-    expect(html).toContain("—");
-    expect(html).not.toMatch(/—°/);
-    expect(html).not.toContain('data-testid="pill-load-fill"');
+    expect(view).toContain("—");
+    expect(view).not.toMatch(/—°/);
+    expect(view).not.toContain('data-testid="pill-load-fill"');
   });
 
   it("uses ° suffix without C/F unit text in Fahrenheit mode", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <PillPart
         label="CPU"
         accentVar="--color-cpu"
@@ -44,13 +44,13 @@ describe("PillPart", () => {
         units="F"
       />,
     );
-    expect(html).toContain("126°");
-    expect(html).not.toContain("°F");
-    expect(html).not.toContain("°C");
+    expect(view).toContain("126°");
+    expect(view).not.toContain("°F");
+    expect(view).not.toContain("°C");
   });
 
   it("uses load for bar width, not temperature", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <PillPart
         label="GPU"
         accentVar="--color-gpu"
@@ -59,6 +59,6 @@ describe("PillPart", () => {
         units="C"
       />,
     );
-    expect(html).toContain("width:17px");
+    expect(view).toContain("width:17px");
   });
 });

@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -17,38 +18,42 @@ const GEN_ICON = {
   close: "M6 6l12 12M18 6L6 18",
 } as const;
 
+function staticMarkup(node: ReactElement): string {
+  return renderToStaticMarkup(node);
+}
+
 describe("icons", () => {
   it("exports six header icons with expected viewBox sizes", () => {
-    const grip = renderToStaticMarkup(<IconGrip />);
-    expect(grip).toContain('width="10"');
-    expect(grip).toContain('height="14"');
-    expect(grip).toContain("<circle");
-    expect(grip).toContain('fill="var(--color-faint)"');
+    expect(staticMarkup(<IconGrip />)).toContain('width="10"');
+    expect(staticMarkup(<IconGrip />)).toContain('height="14"');
+    expect(staticMarkup(<IconGrip />)).toContain("<circle");
+    expect(staticMarkup(<IconGrip />)).toContain('fill="var(--color-faint)"');
 
-    const gear = renderToStaticMarkup(<IconGear />);
-    expect(gear).toContain('width="14"');
-    expect(gear).toContain('viewBox="0 0 24 24"');
-    expect(gear).toContain('stroke="var(--color-muted)"');
-    expect(gear).toContain('stroke-width="2"');
-    expect(gear).toContain(`d="${GEN_ICON.gearSpokes}"`);
+    expect(staticMarkup(<IconGear />)).toContain('width="14"');
+    expect(staticMarkup(<IconGear />)).toContain('viewBox="0 0 24 24"');
+    expect(staticMarkup(<IconGear />)).toContain('stroke="var(--color-muted)"');
+    expect(staticMarkup(<IconGear />)).toContain('stroke-width="2"');
+    expect(staticMarkup(<IconGear />)).toContain(`d="${GEN_ICON.gearSpokes}"`);
 
-    const expand = renderToStaticMarkup(<IconExpand />);
-    expect(expand).toContain('d="M14 4h6v6M10 20H4v-6"');
+    expect(staticMarkup(<IconExpand />)).toContain('d="M14 4h6v6M10 20H4v-6"');
+    expect(staticMarkup(<IconCollapse />)).toContain(
+      'd="M4 14h6v6M20 10h-6V4"',
+    );
 
-    const collapse = renderToStaticMarkup(<IconCollapse />);
-    expect(collapse).toContain('d="M4 14h6v6M20 10h-6V4"');
+    expect(staticMarkup(<IconPin active />)).toContain(
+      'stroke="var(--color-cpu)"',
+    );
+    expect(staticMarkup(<IconPin active />)).toContain(`d="${GEN_ICON.pin}"`);
 
-    const pinActive = renderToStaticMarkup(<IconPin active />);
-    expect(pinActive).toContain('stroke="var(--color-cpu)"');
-    expect(pinActive).toContain(`d="${GEN_ICON.pin}"`);
+    expect(staticMarkup(<IconPin active={false} />)).toContain(
+      'stroke="var(--color-muted)"',
+    );
+    expect(staticMarkup(<IconPin active={false} />)).toContain(
+      `d="${GEN_ICON.pin}"`,
+    );
 
-    const pinIdle = renderToStaticMarkup(<IconPin active={false} />);
-    expect(pinIdle).toContain('stroke="var(--color-muted)"');
-    expect(pinIdle).toContain(`d="${GEN_ICON.pin}"`);
-
-    const close = renderToStaticMarkup(<IconClose />);
-    expect(close).toContain('width="12"');
-    expect(close).toContain('stroke-width="2.2"');
-    expect(close).toContain(`d="${GEN_ICON.close}"`);
+    expect(staticMarkup(<IconClose />)).toContain('width="12"');
+    expect(staticMarkup(<IconClose />)).toContain('stroke-width="2.2"');
+    expect(staticMarkup(<IconClose />)).toContain(`d="${GEN_ICON.close}"`);
   });
 });

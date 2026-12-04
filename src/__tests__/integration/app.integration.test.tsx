@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { FIXTURES, type FixtureName } from "../../ipc/mock/fixtures";
@@ -71,7 +71,6 @@ async function renderAppWithFixture(name: FixtureName) {
 
 describe("App integration (mock emitter + fixtures)", () => {
   afterEach(() => {
-    cleanup();
     vi.clearAllMocks();
     vi.unstubAllEnvs();
     vi.useRealTimers();
@@ -85,30 +84,36 @@ describe("App integration (mock emitter + fixtures)", () => {
 
   for (const name of fixtureNames) {
     it(`renders ${name} fixture through App`, async () => {
-      const { container } = await renderAppWithFixture(name);
-      expect(container.querySelector('[data-view="compact"]')).toBeTruthy();
+      await renderAppWithFixture(name);
       expect(screen.getByTestId("compact-column-cpu")).toBeTruthy();
     });
   }
 
   it("switches between compact, expanded, and pill views", async () => {
     mockSettingsState.settings = { ...defaultSettings(), view: "compact" };
-    const { container, rerender } = await renderAppWithFixture("compact");
-    expect(container.querySelector('[data-view="compact"]')).toBeTruthy();
+    const { rerender } = await renderAppWithFixture("compact");
+    expect(screen.getByTestId("compact-column-cpu")).toBeTruthy();
 
     mockSettingsState.settings = { ...defaultSettings(), view: "expanded" };
     rerender(<App />);
-    expect(container.querySelector('[data-view="expanded"]')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId("expanded-footer")).toBeTruthy();
+    });
 
     mockSettingsState.settings = { ...defaultSettings(), view: "pill" };
     rerender(<App />);
-    expect(container.querySelector('[data-view="pill"]')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId("pill-grip")).toBeTruthy();
+    });
   });
 
   it("shows GPU hot state from hot fixture", async () => {
-    const { container } = await renderAppWithFixture("hot");
+    await renderAppWithFixture("hot");
+    expect(screen.getByTestId("compact-panel").className).toContain("is-hot");
     expect(screen.getByTestId("gpu-hot-chip")).toBeTruthy();
-    expect(container.querySelector(".compact-panel.is-hot")).toBeTruthy();
+    expect(
+      screen.getByTestId("compact-column-gpu").getAttribute("data-temp-level"),
+    ).toBe("hot");
   });
 
   it("renders driver-unavailable placeholders for no-pawnio fixture", async () => {
@@ -123,8 +128,7 @@ describe("App integration (mock emitter + fixtures)", () => {
     render(<App />);
     await waitFor(() => {
       const cpuTemp = screen.getByTestId("cpu-temp");
-      expect(cpuTemp.textContent).toMatch(/°F/);
-      expect(cpuTemp.textContent).toContain("126");
+      expect(cpuTemp.textContent).toMatch(/126[\s\S]*°F|°F[\s\S]*126/);
     });
   });
 

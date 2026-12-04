@@ -384,7 +384,14 @@ impl LhmChild {
 
         let latency_ms = poll_start.elapsed().as_millis();
         match &result {
-            Ok(_) => Self::log_poll(true, latency_ms, timeout_budget_ms, ready_at_start, drained, "none"),
+            Ok(_) => Self::log_poll(
+                true,
+                latency_ms,
+                timeout_budget_ms,
+                ready_at_start,
+                drained,
+                "none",
+            ),
             Err(err) => Self::log_poll(
                 false,
                 latency_ms,
@@ -1007,12 +1014,9 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
         #[test]
         fn steady_state_read_650ms_succeeds_within_1000ms_budget() {
             let _lock = ps_test_lock();
-            let mut child =
-                LhmChild::spawn_command(slow_sidecar_file_command(650)).expect("spawn");
+            let mut child = LhmChild::spawn_command(slow_sidecar_file_command(650)).expect("spawn");
             std::thread::sleep(fake_child_startup_delay());
-            child
-                .request_read()
-                .expect("startup read sets ready");
+            child.request_read().expect("startup read sets ready");
             assert!(child.ready);
             let cpu = child
                 .request_read()
@@ -1024,12 +1028,9 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
         #[test]
         fn steady_state_read_900ms_succeeds_within_1000ms_budget() {
             let _lock = ps_test_lock();
-            let mut child =
-                LhmChild::spawn_command(slow_sidecar_file_command(900)).expect("spawn");
+            let mut child = LhmChild::spawn_command(slow_sidecar_file_command(900)).expect("spawn");
             std::thread::sleep(fake_child_startup_delay());
-            child
-                .request_read()
-                .expect("startup read sets ready");
+            child.request_read().expect("startup read sets ready");
             assert!(child.ready);
             let cpu = child
                 .request_read()
@@ -1089,7 +1090,8 @@ while ($null -ne ($line = $reader.ReadLine())) {{\n\
             recorder.fail = true;
             let recorder = Arc::new(recorder);
             let _hook = install(Arc::clone(&recorder));
-            let child = LhmChild::spawn_command(fake_sidecar_command()).expect("spawn despite priority failure");
+            let child = LhmChild::spawn_command(fake_sidecar_command())
+                .expect("spawn despite priority failure");
             assert_eq!(recorder.call_count(), 1);
             drop(child);
         }

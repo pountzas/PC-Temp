@@ -1,4 +1,4 @@
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 use crate::ipc::types::SensorTick;
 use crate::ipc::types::{CpuSnapshot, GpuSnapshot};
 use serde::Deserialize;
@@ -21,20 +21,20 @@ pub trait GpuSource: Send {
     fn read(&mut self) -> GpuReading;
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 const COMPACT_FIXTURE: &str = include_str!("../../../src/ipc/fixtures/compact.json");
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 fn load_compact_tick() -> SensorTick {
     serde_json::from_str(COMPACT_FIXTURE).expect("parse compact SensorTick")
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 pub struct MockCpu {
     tick: SensorTick,
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 impl MockCpu {
     pub fn new() -> Self {
         Self {
@@ -43,14 +43,14 @@ impl MockCpu {
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 impl Default for MockCpu {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 impl CpuSource for MockCpu {
     fn read(&mut self) -> CpuReading {
         CpuReading {
@@ -59,12 +59,12 @@ impl CpuSource for MockCpu {
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 pub struct MockGpu {
     tick: SensorTick,
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 impl MockGpu {
     pub fn new() -> Self {
         Self {
@@ -73,14 +73,14 @@ impl MockGpu {
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 impl Default for MockGpu {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 impl GpuSource for MockGpu {
     fn read(&mut self) -> GpuReading {
         GpuReading {

@@ -71,6 +71,7 @@ fn gpu_alert_thresholds_warn_hot_and_hysteresis() {
 }
 
 #[tokio::test(start_paused = true)]
+#[allow(clippy::await_holding_lock)]
 async fn poller_interval_change_1000_to_5000_shrinks_history_to_twelve() {
     let _guard = POLLER_SETTINGS_TEST_LOCK
         .lock()
@@ -130,6 +131,7 @@ async fn poller_interval_change_1000_to_5000_shrinks_history_to_twelve() {
 }
 
 #[tokio::test(start_paused = true)]
+#[allow(clippy::await_holding_lock)]
 async fn poller_gpu_alert_hysteresis_through_mock_source() {
     let _guard = POLLER_SETTINGS_TEST_LOCK
         .lock()

@@ -4,17 +4,17 @@ import { ExpandedStat } from "./ExpandedStat";
 
 describe("ExpandedStat", () => {
   it("hides unit suffix when value is em dash", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <ExpandedStat label="PACKAGE" text="—" unit="°C" />,
     );
-    expect(html).toContain("—");
-    expect(html).not.toContain("°C");
+    expect(view).toContain("—");
+    expect(view).not.toContain("°C");
   });
 
   it("shows unit when value is present", () => {
-    const html = renderToStaticMarkup(
+    const view = renderToStaticMarkup(
       <ExpandedStat label="PACKAGE" text="52" unit="°C" />,
     );
-    expect(html).toContain("°C");
+    expect(view).toContain("°C");
   });
 });

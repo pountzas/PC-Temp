@@ -18,8 +18,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 default = []
+test-support = ["tokio/test-util"]
 lhm-measure = []
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
+
+[[test]]
+name = "wave5_integration"
+path = "tests/wave5_integration.rs"
+required-features = ["test-support"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

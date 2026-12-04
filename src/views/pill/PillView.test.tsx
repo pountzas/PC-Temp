@@ -26,15 +26,15 @@ vi.mock("../../window/drag", () => ({
 
 describe("PillView", () => {
   it("renders compact.json samples without stub marker", () => {
-    const html = renderToStaticMarkup(<PillView tick={compact} />);
-    expect(html).toContain("52°");
-    expect(html).toContain("64°");
-    expect(html).not.toContain("data-stub");
-    expect(html).toContain('data-view="pill"');
+    const view = renderToStaticMarkup(<PillView tick={compact} />);
+    expect(view).toContain("52°");
+    expect(view).toContain("64°");
+    expect(view).not.toContain("data-stub");
+    expect(view).toContain('data-view="pill"');
   });
 
   it("exposes grip drag handle", () => {
-    const html = renderToStaticMarkup(<PillView tick={compact} />);
-    expect(html).toContain('data-testid="pill-grip"');
+    const view = renderToStaticMarkup(<PillView tick={compact} />);
+    expect(view).toContain('data-testid="pill-grip"');
   });
 });

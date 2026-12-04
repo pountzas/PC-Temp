@@ -71,7 +71,7 @@ pub fn ensure_autostart_install_dir(exe: &Path) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        for p in [dir, exe.as_ref()] {
+        for p in [dir, exe] {
             if untrusted_principal_can_write(p)? {
                 return Err(format!(
                     "refusing autostart: {} is writable by non-admin users; reinstall PC-Temp under Program Files",
@@ -112,9 +112,7 @@ fn untrusted_principal_can_write(path: &Path) -> Result<bool, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
-    use windows_sys::Win32::Security::{
-        ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-    };
+    use windows_sys::Win32::Security::{ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
 
     let wide: Vec<u16> = path
         .as_os_str()
@@ -166,12 +164,12 @@ unsafe fn dacl_grants_untrusted_write(
     dacl: *mut windows_sys::Win32::Security::ACL,
 ) -> Result<bool, String> {
     use std::ffi::c_void;
-    use windows_sys::Win32::Security::{
-        GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER,
-    };
+    use windows_sys::Win32::Security::{GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER};
     use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 
-    let dacl_ref = dacl.as_ref().ok_or_else(|| "null DACL pointer".to_string())?;
+    let dacl_ref = dacl
+        .as_ref()
+        .ok_or_else(|| "null DACL pointer".to_string())?;
     if dacl_ref.AceCount == 0 {
         return Ok(false);
     }
@@ -249,11 +247,7 @@ mod tests {
     use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_DATA;
 
     fn acl_test_dir(name: &str) -> std::path::PathBuf {
-        std::path::PathBuf::from(format!(
-            r"C:\pctemp-acl-{}-{}",
-            std::process::id(),
-            name
-        ))
+        std::path::PathBuf::from(format!(r"C:\pctemp-acl-{}-{}", std::process::id(), name))
     }
 
     fn sid_from_string(s: &str) -> *mut c_void {

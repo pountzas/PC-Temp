@@ -43,7 +43,9 @@ describe("PawnIO 2.2.0 pin (#56)", () => {
     expect(ps1).toMatch(/GetCertHashString/);
     expect(ps1).toMatch(/VerifyAuthenticodeSignature/);
     expect(ps1).toMatch(/function Invoke-PawnIOInstall/);
-    expect(ps1).toContain(`$script:PAWNIO_PIN_MISMATCH_EXIT = ${PAWNIO_PIN_MISMATCH_EXIT}`);
+    expect(ps1).toContain(
+      `$script:PAWNIO_PIN_MISMATCH_EXIT = ${PAWNIO_PIN_MISMATCH_EXIT}`,
+    );
     expect(ps1).toMatch(/Start-Service/);
     expect(ps1).toMatch(/function Ensure-PawnIOServiceRunning/);
     expect(ps1).toMatch(/function Test-PawnIODevicePresent/);
@@ -207,8 +209,14 @@ describe.skipIf(!isWindows)(
 
       expect(output).toMatch(new RegExp(`EXIT=${PAWNIO_PIN_MISMATCH_EXIT}`));
       expect(output).toMatch(/SETUP_RAN=False/i);
-      expect(output).toMatch(new RegExp(`CLEANED=${cacheEsc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
-      expect(output).toMatch(/could not install the PawnIO driver automatically/i);
+      expect(output).toMatch(
+        new RegExp(
+          `CLEANED=${cacheEsc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+        ),
+      );
+      expect(output).toMatch(
+        /could not install the PawnIO driver automatically/i,
+      );
       expect(output).toMatch(/namazso\/PawnIO\.Setup\/releases\/latest/);
       expect(output).toMatch(/release pin verification/i);
     });
@@ -266,7 +274,9 @@ describe.skipIf(!isWindows)(
       expect(output).toMatch(
         /driver is not running; restart Windows before CPU temperatures are available/i,
       );
-      expect(output).toMatch(/could not install the PawnIO driver automatically/i);
+      expect(output).toMatch(
+        /could not install the PawnIO driver automatically/i,
+      );
     });
 
     const runWithServiceStub = (
@@ -291,7 +301,9 @@ describe.skipIf(!isWindows)(
       const out = runWithServiceStub("Stopped", true, true);
       expect(out).toMatch(/INSTALLED=False STARTED=True/);
       expect(out).toMatch(/could not be started/);
-      expect(out).toMatch(/device is present but the service is not running; skipping automatic setup/);
+      expect(out).toMatch(
+        /device is present but the service is not running; skipping automatic setup/,
+      );
     });
 
     it("skips setup without starting anything when PawnIO device is present and the service is already running", () => {

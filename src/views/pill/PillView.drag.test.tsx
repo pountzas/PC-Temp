@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import { PillView } from "./PillView";
 
 const { startDrag } = vi.hoisted(() => ({ startDrag: vi.fn() }));
@@ -10,27 +11,20 @@ vi.mock("../../ipc/useSettings", () => ({
   useSettings: () => ({ units: "C" as const }),
 }));
 
-beforeEach(() => {
-  cleanup();
-});
-
-afterEach(() => {
-  cleanup();
-});
-
 describe("PillView grip + null tick", () => {
   it("starts a native window drag on grip mousedown", () => {
-    const { getByTestId } = render(<PillView tick={null} />);
-    fireEvent.mouseDown(getByTestId("pill-grip"), { button: 0 });
+    render(<PillView tick={null} />);
+    fireEvent.mouseDown(screen.getByTestId("pill-grip"), { button: 0 });
     expect(startDrag).toHaveBeenCalledTimes(1);
   });
 
   it("renders em dashes and no load fill before the first tick", () => {
-    const { container, queryAllByTestId } = render(<PillView tick={null} />);
-    expect(container.textContent).toContain("CPU—");
-    expect(container.textContent).toContain("GPU—");
-    expect(container.textContent).not.toContain("°");
-    expect(queryAllByTestId("pill-load-fill")).toHaveLength(0);
-    expect(queryAllByTestId("pill-load-track")).toHaveLength(2);
+    const view = renderToStaticMarkup(<PillView tick={null} />);
+    expect(view).toContain(">CPU<");
+    expect(view).toContain(">GPU<");
+    expect(view.match(/>—</g)).toHaveLength(2);
+    expect(view).not.toContain("°");
+    expect(view).not.toContain('data-testid="pill-load-fill"');
+    expect(view.match(/data-testid="pill-load-track"/g)).toHaveLength(2);
   });
 });

@@ -196,10 +196,8 @@ pub fn create_logon_task(exe: PathBuf) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
-    let xml_path = std::env::temp_dir().join(format!(
-        "{TASK_NAME}-{}-{nonce}.xml",
-        std::process::id()
-    ));
+    let xml_path =
+        std::env::temp_dir().join(format!("{TASK_NAME}-{}-{nonce}.xml", std::process::id()));
     let result = (|| {
         let _lock = write_utf16_xml(&xml_path, &xml)?;
         let output = run_schtasks(&create_xml_args(&xml_path))?;
@@ -285,9 +283,7 @@ mod tests {
             Path::new(r"C:\Tools & Apps\<pc>\pc-temp.exe"),
             r"R&D\o'neil",
         );
-        assert!(amp.contains(
-            r"<Command>C:\Tools &amp; Apps\&lt;pc&gt;\pc-temp.exe</Command>"
-        ));
+        assert!(amp.contains(r"<Command>C:\Tools &amp; Apps\&lt;pc&gt;\pc-temp.exe</Command>"));
         assert!(amp.contains(r"<UserId>R&amp;D\o&apos;neil</UserId>"));
         assert!(
             !amp.contains("Tools & Apps"),
@@ -310,10 +306,7 @@ mod tests {
         let fallback = PathBuf::from(r"C:\Windows\System32\schtasks.exe");
         assert_eq!(schtasks_exe_from(None), fallback);
         assert_eq!(schtasks_exe_from(Some(PathBuf::new())), fallback);
-        assert_eq!(
-            schtasks_exe_from(Some(PathBuf::from("Windows"))),
-            fallback
-        );
+        assert_eq!(schtasks_exe_from(Some(PathBuf::from("Windows"))), fallback);
     }
 
     #[test]
