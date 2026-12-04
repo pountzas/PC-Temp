@@ -7,9 +7,7 @@ use std::process::Child;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::HANDLE;
 #[cfg(windows)]
-use windows_sys::Win32::System::Threading::{
-    SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS,
-};
+use windows_sys::Win32::System::Threading::{SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS};
 
 /// Applies `ABOVE_NORMAL_PRIORITY_CLASS` to a raw process handle.
 #[cfg(windows)]
@@ -124,7 +122,11 @@ pub(crate) mod test_hooks {
     pub(crate) fn try_set_child_above_normal_test(child: &Child) {
         let g = ACTIVE_SETTER.lock().expect("lock");
         match g.as_ref() {
-            Some(rec) => apply_above_normal_with(rec.as_ref(), child.as_raw_handle() as HANDLE, "child process"),
+            Some(rec) => apply_above_normal_with(
+                rec.as_ref(),
+                child.as_raw_handle() as HANDLE,
+                "child process",
+            ),
             None => try_set_child_above_normal(child),
         }
     }

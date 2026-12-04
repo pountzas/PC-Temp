@@ -1,4 +1,4 @@
-﻿mod autostart;
+mod autostart;
 pub mod config;
 mod ipc;
 mod process_priority;
@@ -71,9 +71,7 @@ pub fn run() {
             tray::init(app);
 
             #[cfg(feature = "lhm-measure")]
-            sensors::cpu::init_measure_log(
-                app.path().app_log_dir().expect("app log dir"),
-            );
+            sensors::cpu::init_measure_log(app.path().app_log_dir().expect("app log dir"));
             let cpu = sensors::cpu::create();
             let gpu = sensors::gpu::create();
 

@@ -127,10 +127,7 @@ pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     let (loaded, first_run) = load_from_store(app);
     let loaded = finalize_loaded_settings(loaded, crate::autostart::is_enabled);
-    upgrade_autostart_task_if_registered(
-        loaded.start_with_windows,
-        crate::autostart::set_enabled,
-    );
+    upgrade_autostart_task_if_registered(loaded.start_with_windows, crate::autostart::set_enabled);
 
     {
         let mut guard = memory().write().unwrap_or_else(|e| e.into_inner());
@@ -262,10 +259,7 @@ mod tests {
     #[test]
     fn first_run_does_not_opt_in_to_autostart() {
         let loaded = Settings::default_v1();
-        assert!(
-            !loaded.start_with_windows,
-            "default must be opt-out (#58)"
-        );
+        assert!(!loaded.start_with_windows, "default must be opt-out (#58)");
         let prepared = finalize_loaded_settings(loaded, || false);
         assert!(!prepared.start_with_windows);
     }
@@ -303,9 +297,7 @@ mod tests {
 
     #[test]
     fn upgrade_autostart_task_if_registered_logs_failure_without_panic() {
-        upgrade_autostart_task_if_registered(true, |_| {
-            Err("schtasks unavailable".to_string())
-        });
+        upgrade_autostart_task_if_registered(true, |_| Err("schtasks unavailable".to_string()));
     }
 
     #[test]
