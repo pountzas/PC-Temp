@@ -333,7 +333,7 @@ mod tests {
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
     use crate::ipc::types::Settings;
