@@ -13,17 +13,22 @@ const appEntries = [
 
 /** @type {import('eslint-plugin-boundaries').Boundaries.Element[]} */
 const boundaryElements = [
-  ...appEntries.map((pattern) => ({ type: "app", pattern, mode: "file" })),
-  { type: "views", pattern: "src/views", mode: "folder" },
-  { type: "components", pattern: "src/components", mode: "folder" },
-  { type: "ipc", pattern: "src/ipc", mode: "folder" },
-  { type: "lib", pattern: "src/lib", mode: "folder" },
-  { type: "window", pattern: "src/window", mode: "folder" },
+  { type: "views", pattern: "src/views" },
+  { type: "components", pattern: "src/components" },
+  { type: "ipc", pattern: "src/ipc" },
+  { type: "lib", pattern: "src/lib" },
+  { type: "window", pattern: "src/window" },
 ];
+
+/** Entry files classified independently of folder elements (replaces mode: "file"). */
+const boundaryFiles = appEntries.map((pattern) => ({
+  pattern,
+  category: "app",
+}));
 
 /** @type {import('eslint-plugin-boundaries').Boundaries.Policy[]} */
 const boundaryPolicies = [
-  { from: "app", allow: ["views", "components", "ipc", "window", "lib"] },
+  { from: { file: { categories: "app" } }, allow: ["views", "components", "ipc", "window", "lib"] },
   { from: "views", allow: ["lib", "ipc", "components", "window"] },
   { from: "components", allow: ["lib", "ipc", "window"] },
   { from: "window", allow: ["lib", "ipc"] },
@@ -33,10 +38,21 @@ const boundaryPolicies = [
 
 /** @type {import('eslint-plugin-boundaries').Boundaries.Policy[]} */
 const boundaryEntryPoints = [
-  { target: "app", allow: ["views", "components", "ipc", "window", "lib"] },
+  { target: { file: { categories: "app" } }, allow: ["views", "components", "ipc", "window", "lib"] },
   // Tests import JSON sensor fixtures from ipc/fixtures (not public module APIs).
   { target: "ipc", allow: ["fixtures/**", "mock/**", "**"] },
 ];
+
+const boundariesBlock = createBoundariesConfig({
+  files: "src/**/*.{ts,tsx}",
+  elements: boundaryElements,
+  policies: boundaryPolicies,
+  entryPoints: boundaryEntryPoints,
+});
+boundariesBlock.settings = {
+  ...boundariesBlock.settings,
+  "boundaries/files": boundaryFiles,
+};
 
 export default [
   ...createReactAppConfig({
@@ -58,10 +74,5 @@ export default [
       "jsx-a11y/no-static-element-interactions": "warn",
     },
   },
-  createBoundariesConfig({
-    files: "src/**/*.{ts,tsx}",
-    elements: boundaryElements,
-    policies: boundaryPolicies,
-    entryPoints: boundaryEntryPoints,
-  }),
+  boundariesBlock,
 ];
