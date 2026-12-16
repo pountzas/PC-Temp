@@ -63,6 +63,11 @@ jobs:
       - name: Frontend tests
         run: pnpm test
 
+      - name: Setup Python (review gate contract)
+        uses: actions/setup-python@554152da151ce16968ccf1c3d5735b017b864b65 # v5.5.0
+        with:
+          python-version: "3.12"
+
       - name: Review gate contract
         shell: bash
         run: node --test .github/workflows/review-gate.yml.test.mjs

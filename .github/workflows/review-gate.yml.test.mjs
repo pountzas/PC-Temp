@@ -67,7 +67,18 @@ function bashExecutable() {
 function isolatedToolPath(stubBin) {
   const parts = [stubBin]
   if (process.platform === 'win32') {
-    for (const dir of pythonDirsOnWindows()) parts.push(dir)
+    const seen = new Set(parts)
+    const push = (dir) => {
+      if (dir && !seen.has(dir)) {
+        seen.add(dir)
+        parts.push(dir)
+      }
+    }
+    for (const dir of pythonDirsOnWindows()) push(dir)
+    for (const entry of (process.env.PATH || '').split(';')) {
+      if (!entry) continue
+      if (/python/i.test(entry) || existsSync(join(entry, 'python.exe'))) push(entry)
+    }
     return parts.join(';')
   }
   parts.push(...gitToolDirs())
@@ -154,7 +165,10 @@ const PYTHON3_STUB = [
   '  export Path="$REVIEW_GATE_TEST_PATH"',
   'fi',
   'if command -v python >/dev/null 2>&1; then exec python "$@"; fi',
-  'exec /usr/bin/env python3 "$@"',
+  'if command -v py >/dev/null 2>&1; then exec py -3 "$@"; fi',
+  'if command -v python3 >/dev/null 2>&1; then exec python3 "$@"; fi',
+  'echo "python not found on PATH for review gate contract test" >&2',
+  'exit 127',
   '',
 ].join('\n')
 const yaml = readFileSync(join(here, 'review-gate.yml'), 'utf8')
