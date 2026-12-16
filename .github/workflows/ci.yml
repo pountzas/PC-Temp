@@ -63,6 +63,18 @@ jobs:
       - name: Frontend tests
         run: pnpm test
 
+      - name: Setup Python (review gate contract)
+        id: setup-python
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+
+      - name: Review gate contract
+        shell: bash
+        env:
+          PYTHON: ${{ steps.setup-python.outputs.python-path }}
+        run: node --test .github/workflows/review-gate.yml.test.mjs
+
       - name: Cargo tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 

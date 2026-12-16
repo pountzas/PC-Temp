@@ -23,4 +23,11 @@ describe("ci.yml triggers", () => {
     const push = /^ {2}push:\r?\n((?: {4}.*\r?\n?)+)/m.exec(workflow);
     expect(push?.[1]).toMatch(/branches:\s*\[dev\]/);
   });
+
+  it("runs the review gate contract test on windows-latest", () => {
+    expect(workflow).toMatch(/name: Review gate contract/);
+    expect(workflow).toMatch(
+      /node --test \.github\/workflows\/review-gate\.yml\.test\.mjs/,
+    );
+  });
 });
