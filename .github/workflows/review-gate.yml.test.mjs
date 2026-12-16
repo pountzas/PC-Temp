@@ -1,14 +1,136 @@
+// fallow-ignore-file unused-file
 // Contract test for review-gate.yml: a webhook POST that does not succeed must
 // fail the job with a clear ::error:: message, and the secret must never be printed.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-
 const here = dirname(fileURLToPath(import.meta.url))
+
+/** Git for Windows ships openssl; Windows App Execution Aliases break bare python3. */
+function testPathExtras() {
+  const extra = []
+  if (process.platform === 'win32') {
+    for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) {
+      if (!root) continue
+      const usrBin = join(root, 'Git', 'usr', 'bin')
+      const gitBin = join(root, 'Git', 'bin')
+      if (existsSync(usrBin)) extra.push(usrBin)
+      if (existsSync(gitBin)) extra.push(gitBin)
+    }
+  }
+  return extra
+}
+
+function toMsysPath(entry) {
+  if (process.platform !== 'win32') return entry
+  const normalized = entry.replace(/\//g, '\\')
+  const match = /^([A-Za-z]):\\(.*)$/.exec(normalized)
+  if (!match) return entry
+  return `/${match[1].toLowerCase()}/${match[2].replace(/\\/g, '/')}`
+}
+
+function bashExecutable() {
+  if (process.platform !== 'win32') return 'bash'
+  for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) {
+    if (!root) continue
+    const bash = join(root, 'Git', 'bin', 'bash.exe')
+    if (existsSync(bash)) return bash
+  }
+  return 'bash'
+}
+
+/** Git Bash expects `:`-separated PATH even when the parent shell is cmd/PowerShell. */
+function bashPath(...leading) {
+  const parts = []
+  const push = (entry) => {
+    if (entry) parts.push(toMsysPath(entry))
+  }
+  for (const entry of leading) push(entry)
+  return parts.join(':')
+}
+
+function gitUsrBin() {
+  for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) {
+    if (!root) continue
+    const usrBin = join(root, 'Git', 'usr', 'bin')
+    if (existsSync(usrBin)) return usrBin
+  }
+  return ''
+}
+
+function isolatedToolPath(stubBin) {
+  const parts = [stubBin]
+  if (process.platform === 'win32') {
+    const localPython = join(process.env.LOCALAPPDATA || '', 'Programs', 'Python', 'Python314')
+    if (existsSync(localPython)) parts.push(localPython)
+    return parts.join(';')
+  }
+  parts.push(...testPathExtras())
+  const splitter = ':'
+  for (const entry of (process.env.PATH || '').split(splitter)) {
+    if (entry) parts.push(entry)
+  }
+  return parts.join(':')
+}
+
+const GH_BAT = [
+  '@echo off',
+  'if "%1"=="pr" if "%2"=="view" (',
+  '  echo {"author":{"login":"pountzas"},"isDraft":false,"state":"OPEN","baseRefName":"dev","headRefName":"feat/x","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reviews":[],"statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]}',
+  '  exit /b 0',
+  ')',
+  'exit /b 1',
+  '',
+].join('\r\n')
+
+// Windows Python cannot execute extensionless bash scripts; batch stubs mirror CURL_STUB.
+const CURL_BAT = [
+  '@echo off',
+  'setlocal EnableDelayedExpansion',
+  'set "out="&set "fmt="&set "prev="&set "fail="',
+  'for %%A in (%*) do (',
+  '  if "!prev!"=="-o" set "out=%%~A"',
+  '  if "!prev!"=="-w" set "fmt=%%~A"',
+  '  if "%%~A"=="--fail" set "fail=1"',
+  '  if "%%~A"=="--fail-with-body" set "fail=1"',
+  '  if "%%~A"=="-f" set "fail=1"',
+  '  set "prev=%%~A"',
+  ')',
+  'if "%SCENARIO%"=="ok" goto :emit200',
+  'if "%SCENARIO%"=="401" goto :emit401',
+  'if "%SCENARIO%"=="500" goto :emit500',
+  'if "%SCENARIO%"=="netfail" exit /b 7',
+  'exit /b 1',
+  ':emit200',
+  'set "body={""success"":true,""runUuid"":""stub""}"&set "code=200"&goto :done',
+  ':emit401',
+  'set "body={""code"":""error"",""message"":""Invalid API key""}"&set "code=401"&goto :done',
+  ':emit500',
+  'set "body=internal error"&set "code=500"&goto :done',
+  ':done',
+  'if defined out echo(!body!)> "!out!"',
+  'if not defined out echo(!body!)',
+  'if defined fmt echo|set /p ="!code!"',
+  'if "%code%"=="401" if defined fail exit /b 22',
+  'if "%code%"=="500" if defined fail exit /b 22',
+  'exit /b 0',
+  '',
+].join('\r\n')
+
+const PYTHON3_STUB = [
+  '#!/usr/bin/env bash',
+  'if [ -n "${REVIEW_GATE_TEST_PATH:-}" ]; then',
+  '  export PATH="$REVIEW_GATE_TEST_PATH"',
+  '  export Path="$REVIEW_GATE_TEST_PATH"',
+  'fi',
+  'if command -v python >/dev/null 2>&1; then exec python "$@"; fi',
+  'exec /usr/bin/env python3 "$@"',
+  '',
+].join('\n')
 const yaml = readFileSync(join(here, 'review-gate.yml'), 'utf8')
 const STUB_SECRET = 'stub-secret-value-not-real'
 
@@ -59,17 +181,42 @@ const CURL_STUB = [
 function runGate(scenario, { secret = STUB_SECRET } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'review-gate-test-'))
   try {
-    mkdirSync(join(dir, 'bin'))
-    writeFileSync(join(dir, 'bin', 'gh'), GH_STUB)
-    writeFileSync(join(dir, 'bin', 'curl'), CURL_STUB)
-    chmodSync(join(dir, 'bin', 'gh'), 0o755)
-    chmodSync(join(dir, 'bin', 'curl'), 0o755)
-    writeFileSync(join(dir, 'step.sh'), runScript())
-    const res = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', join(dir, 'step.sh')], {
+    const stubBin = join(dir, 'bin')
+    mkdirSync(stubBin)
+    writeFileSync(join(stubBin, 'curl'), CURL_STUB)
+    if (process.platform === 'win32') {
+      const opensslExe = join(gitUsrBin(), 'openssl.exe')
+      writeFileSync(join(stubBin, 'gh.bat'), GH_BAT)
+      writeFileSync(join(stubBin, 'curl.bat'), CURL_BAT)
+      writeFileSync(join(stubBin, 'openssl.bat'), `@${opensslExe} %*\r\n`)
+      writeFileSync(join(stubBin, 'python3'), PYTHON3_STUB)
+      chmodSync(join(stubBin, 'python3'), 0o755)
+    } else {
+      writeFileSync(join(stubBin, 'gh'), GH_STUB)
+      chmodSync(join(stubBin, 'gh'), 0o755)
+    }
+    chmodSync(join(stubBin, 'curl'), 0o755)
+    let stepScript = runScript()
+    // Python 3.12+ on Windows cannot spawn bare `gh` when only gh.bat exists; CI uses Linux.
+    if (process.platform === 'win32') {
+      const ghBat = join(stubBin, 'gh.bat')
+      const curlBat = join(stubBin, 'curl.bat')
+      stepScript = stepScript.replace(
+        'subprocess.check_output(["gh", *args], text=True)',
+        `subprocess.check_output([${JSON.stringify(ghBat)}, *args], text=True)`,
+      )
+      stepScript = stepScript.replaceAll('curl ', `"${curlBat.replace(/\\/g, '/')}" `)
+    }
+    writeFileSync(join(dir, 'step.sh'), stepScript)
+    const stepSh = toMsysPath(join(dir, 'step.sh'))
+    const toolPath = isolatedToolPath(stubBin)
+    const res = spawnSync(bashExecutable(), ['--noprofile', '--norc', '-e', '-o', 'pipefail', stepSh], {
       encoding: 'utf8',
       env: {
         ...process.env,
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: toolPath,
+        Path: toolPath,
+        REVIEW_GATE_TEST_PATH: toolPath,
         SCENARIO: scenario,
         REPO: 'pountzas/stub',
         EVENT_NAME: 'pull_request',
