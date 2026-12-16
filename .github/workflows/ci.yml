@@ -4,6 +4,9 @@ name: ci
 on:
   pull_request:
     branches: [dev, main]
+  # Run CI after every merge into dev so a bad combination of PRs turns dev red right away.
+  push:
+    branches: [dev]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
