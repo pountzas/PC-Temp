@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 const here = dirname(fileURLToPath(import.meta.url))
@@ -75,7 +75,8 @@ function isolatedToolPath(stubBin) {
       }
     }
     for (const dir of pythonDirsOnWindows()) push(dir)
-    for (const entry of (process.env.PATH || '').split(';')) {
+    if (process.env.PYTHON) push(dirname(process.env.PYTHON))
+    for (const entry of (process.env.PATH || '').split(delimiter)) {
       if (!entry) continue
       if (/python/i.test(entry) || existsSync(join(entry, 'python.exe'))) push(entry)
     }
@@ -161,8 +162,8 @@ const CURL_BAT = [
 const PYTHON3_STUB = [
   '#!/usr/bin/env bash',
   'if [ -n "${REVIEW_GATE_TEST_PATH:-}" ]; then',
-  '  export PATH="$REVIEW_GATE_TEST_PATH"',
-  '  export Path="$REVIEW_GATE_TEST_PATH"',
+  '  export PATH="$REVIEW_GATE_TEST_PATH:$PATH"',
+  '  export Path="$REVIEW_GATE_TEST_PATH;$Path"',
   'fi',
   'if command -v python >/dev/null 2>&1; then exec python "$@"; fi',
   'if command -v py >/dev/null 2>&1; then exec py -3 "$@"; fi',
@@ -239,12 +240,15 @@ function runGate(scenario, { secret = STUB_SECRET, prScenario = 'review', expect
     writeFileSync(join(dir, 'step.sh'), stepScript)
     const stepSh = toMsysPath(join(dir, 'step.sh'))
     const toolPath = isolatedToolPath(stubBin)
+    const pathSep = process.platform === 'win32' ? ';' : ':'
+    const hostPath = process.env.Path || process.env.PATH || ''
+    const mergedPath = hostPath ? `${toolPath}${pathSep}${hostPath}` : toolPath
     const res = spawnSync(bashExecutable(), ['--noprofile', '--norc', '-e', '-o', 'pipefail', stepSh], {
       encoding: 'utf8',
       env: {
         ...process.env,
-        PATH: toolPath,
-        Path: toolPath,
+        PATH: mergedPath,
+        Path: mergedPath,
         REVIEW_GATE_TEST_PATH: toolPath,
         SCENARIO: scenario,
         PR_SCENARIO: prScenario,
