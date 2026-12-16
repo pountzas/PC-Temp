@@ -64,7 +64,7 @@ jobs:
         run: pnpm test
 
       - name: Setup Python (review gate contract)
-        uses: actions/setup-python@554152da151ce16968ccf1c3d5735b017b864b65 # v5.5.0
+        uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
         with:
           python-version: "3.12"
 
