@@ -43,16 +43,6 @@ function bashExecutable() {
   return 'bash'
 }
 
-/** Git Bash expects `:`-separated PATH even when the parent shell is cmd/PowerShell. */
-function bashPath(...leading) {
-  const parts = []
-  const push = (entry) => {
-    if (entry) parts.push(toMsysPath(entry))
-  }
-  for (const entry of leading) push(entry)
-  return parts.join(':')
-}
-
 function gitUsrBin() {
   for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) {
     if (!root) continue

@@ -63,6 +63,10 @@ jobs:
       - name: Frontend tests
         run: pnpm test
 
+      - name: Review gate contract
+        shell: bash
+        run: node --test .github/workflows/review-gate.yml.test.mjs
+
       - name: Cargo tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
