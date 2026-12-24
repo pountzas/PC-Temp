@@ -1,6 +1,6 @@
 // Contract tests for reviewer-verdict-forwarder.yml: forward only real verdicts;
 // never print the webhook secret.
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -30,6 +30,17 @@ function extractPythonHelper(yaml) {
   return yaml.slice(pyStart, pyEnd)
 }
 
+function pythonExecutable() {
+  const candidates = ['python', 'py', 'python3']
+  for (const cmd of candidates) {
+    const probe = spawnSync(cmd, cmd === 'py' ? ['-3', '-c', 'print(1)'] : ['-c', 'print(1)'], { encoding: 'utf8' })
+    if (probe.status === 0) return cmd
+  }
+  return 'python'
+}
+
+const PYTHON = pythonExecutable()
+
 function dedentPython(pySource) {
   const res = spawnSync(PYTHON, PYTHON === 'py' ? ['-3', '-c', 'import sys, textwrap; sys.stdout.write(textwrap.dedent(sys.stdin.read()))'] : ['-c', 'import sys, textwrap; sys.stdout.write(textwrap.dedent(sys.stdin.read()))'], {
     encoding: 'utf8',
@@ -38,6 +49,11 @@ function dedentPython(pySource) {
   assert.equal(res.status, 0, res.stderr || 'dedent failed')
   return String(res.stdout)
 }
+
+const pyHelperDir = mkdtempSync(join(tmpdir(), 'verdict-forwarder-py-'))
+after(() => {
+  rmSync(pyHelperDir, { recursive: true, force: true })
+})
 
 function buildShouldForwardRunner(pySource) {
   const mainStart = pySource.indexOf('def main(')
@@ -48,8 +64,7 @@ if __name__ == "__main__":
     import json, sys
     print(json.dumps({"ok": should_forward(sys.argv[1], sys.argv[2])}))
 `
-  const dir = mkdtempSync(join(tmpdir(), 'verdict-forwarder-py-'))
-  const pyFile = join(dir, 'helper.py')
+  const pyFile = join(pyHelperDir, 'helper.py')
   writeFileSync(pyFile, helper)
   return (body, state) => {
     const args = PYTHON === 'py' ? ['-3', pyFile, body, state] : [pyFile, body, state]
@@ -61,17 +76,6 @@ if __name__ == "__main__":
 
 const yaml = readYaml()
 const STUB_SECRET = 'stub-coder-secret-not-real'
-
-function pythonExecutable() {
-  const candidates = ['python', 'py', 'python3']
-  for (const cmd of candidates) {
-    const probe = spawnSync(cmd, cmd === 'py' ? ['-3', '-c', 'print(1)'] : ['-c', 'print(1)'], { encoding: 'utf8' })
-    if (probe.status === 0) return cmd
-  }
-  return 'python'
-}
-
-const PYTHON = pythonExecutable()
 const shouldForwardFn = yaml ? buildShouldForwardRunner(extractPythonHelper(yaml)) : null
 
 function runScript() {
@@ -141,16 +145,20 @@ function isolatedToolPath(stubBin) {
 
 const CURL_STUB = [
   '#!/usr/bin/env bash',
-  'out=""; fmt=""; prev=""',
+  'out=""; fmt=""; prev=""; log=""',
   'for a in "$@"; do',
   '  [ "$prev" = "-o" ] && out="$a"',
   '  [ "$prev" = "-w" ] && fmt="$a"',
   '  prev="$a"',
   'done',
+  'if [ -n "${CURL_LOG:-}" ]; then printf \'%s\\n\' "$@" > "$CURL_LOG"; fi',
   'emit() { if [ -n "$out" ]; then printf \'%s\' "$1" > "$out"; else printf \'%s\' "$1"; fi; [ -n "$fmt" ] && printf \'%s\' "$2"; }',
   'case "$SCENARIO" in',
   '  ok) emit \'{"ok":true}\' 200; exit 0 ;;',
-  '  skip) emit \'\' 000; exit 0 ;;',
+  '  401) emit \'{"code":"error","message":"Invalid API key"}\' 401; exit 0 ;;',
+  '  403) emit \'{"code":"forbidden"}\' 403; exit 0 ;;',
+  '  500) emit \'internal error\' 500; exit 0 ;;',
+  '  netfail) emit \'\' 000; exit 7 ;;',
   'esac',
   'exit 1',
   '',
@@ -169,15 +177,26 @@ const CURL_BAT = [
   '@echo off',
   'setlocal EnableDelayedExpansion',
   'set "out="&set "fmt="&set "prev="',
+  'if defined CURL_LOG (echo %*>"%CURL_LOG%")',
   'for %%A in (%*) do (',
   '  if "!prev!"=="-o" set "out=%%~A"',
   '  if "!prev!"=="-w" set "fmt=%%~A"',
   '  set "prev=%%~A"',
   ')',
   'if "%SCENARIO%"=="ok" goto :emit200',
+  'if "%SCENARIO%"=="401" goto :emit401',
+  'if "%SCENARIO%"=="403" goto :emit403',
+  'if "%SCENARIO%"=="500" goto :emit500',
+  'if "%SCENARIO%"=="netfail" exit /b 7',
   'exit /b 1',
   ':emit200',
   'set "body={""ok"":true}"&set "code=200"&goto :done',
+  ':emit401',
+  'set "body={""code"":""error"",""message"":""Invalid API key""}"&set "code=401"&goto :done',
+  ':emit403',
+  'set "body={""code"":""forbidden""}"&set "code=403"&goto :done',
+  ':emit500',
+  'set "body=internal error"&set "code=500"&goto :done',
   ':done',
   'if defined out (echo(!body!)> "!out!") else echo(!body!)',
   'if defined fmt echo|set /p ="!code!"',
@@ -197,18 +216,22 @@ function runForwarder({
 } = {}) {
   assert.ok(yaml.length > 0, 'reviewer-verdict-forwarder.yml must exist before integration tests')
   const dir = mkdtempSync(join(tmpdir(), 'verdict-forwarder-test-'))
+  const curlLog = join(dir, 'curl-args.log')
   try {
     const stubBin = join(dir, 'bin')
     mkdirSync(stubBin)
     writeFileSync(join(stubBin, 'curl'), CURL_STUB)
     chmodSync(join(stubBin, 'curl'), 0o755)
     let stepScript = runScript()
+    const usrBin = gitToolDirs().find((p) => p.replace(/\\/g, '/').endsWith('/usr/bin'))
     if (process.platform === 'win32') {
+      const opensslExe = usrBin ? join(usrBin, 'openssl.exe') : 'openssl'
       writeFileSync(join(stubBin, 'curl.bat'), CURL_BAT)
+      writeFileSync(join(stubBin, 'openssl.bat'), `@${opensslExe} %*\r\n`)
       writeFileSync(join(stubBin, 'python3'), PYTHON3_STUB)
       chmodSync(join(stubBin, 'python3'), 0o755)
       const curlBat = join(stubBin, 'curl.bat')
-      stepScript = stepScript.replaceAll('curl ', `"${curlBat.replace(/\\/g, '/')}" `)
+      stepScript = stepScript.replace('$(curl ', `$(\"${curlBat.replace(/\\/g, '/')}\" `)
     }
     writeFileSync(join(dir, 'step.sh'), stepScript)
     const toolPath = isolatedToolPath(stubBin)
@@ -222,6 +245,7 @@ function runForwarder({
         PATH: mergedPath,
         Path: mergedPath,
         SCENARIO: scenario,
+        CURL_LOG: curlLog,
         REPO: 'pountzas/stub',
         PR_NUMBER: String(pr),
         REVIEW_ID: String(reviewId),
@@ -232,7 +256,12 @@ function runForwarder({
         WEBHOOK_URL: webhookUrl,
       },
     })
-    return { code: res.status, output: String(res.stdout) + String(res.stderr) }
+    const curlArgs = existsSync(curlLog) ? readFileSync(curlLog, 'utf8') : ''
+    return {
+      code: res.status,
+      output: String(res.stdout) + String(res.stderr),
+      curlArgs,
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -248,6 +277,7 @@ test('should_forward: first line starting with Reviewer forwards (non-verdict to
   assert.ok(shouldForwardFn)
   assert.equal(shouldForwardFn('Reviewer note only\n\nbody', 'COMMENTED'), true)
   assert.equal(shouldForwardFn('  Reviewer status\n', 'COMMENTED'), true)
+  assert.equal(shouldForwardFn('**Reviewer — Verdict: needs changes**', 'COMMENTED'), true)
 })
 
 test('should_forward: reviewer lowercase does not forward (case-sensitive)', () => {
@@ -269,38 +299,79 @@ test('should_forward: APPROVED and CHANGES_REQUESTED forward even when body empt
 })
 
 test('integration: skip path exits 0 and does not POST', () => {
-  const { code, output } = runForwarder({ body: '', state: 'COMMENTED', scenario: 'skip' })
+  const { code, output, curlArgs } = runForwarder({ body: '', state: 'COMMENTED', scenario: 'ok' })
   assert.equal(code, 0)
   assert.match(output, /skip/i)
+  assert.equal(curlArgs, '')
   assert.ok(!output.includes(STUB_SECRET))
 })
 
 test('integration: forward path POSTs JSON and never prints secret', () => {
-  const { code, output } = runForwarder({
+  const webhookUrl = 'https://example.invalid/webhook'
+  const { code, output, curlArgs } = runForwarder({
     body: 'Reviewer verdict\n\nok',
     state: 'COMMENTED',
     scenario: 'ok',
+    webhookUrl,
   })
   assert.equal(code, 0)
-  assert.match(output, /"pr":\s*42/)
-  assert.match(output, /"review_id":\s*9001/)
+  assert.match(output, /"repo":"pountzas\/stub"/)
+  assert.match(output, /"pr":42/)
+  assert.match(output, /"review_id":9001/)
+  assert.match(output, /"state":"COMMENTED"/)
+  assert.match(output, /"head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"/)
+  assert.match(curlArgs, /-X POST/)
+  assert.match(curlArgs, /Content-Type: application\/json/)
+  assert.match(curlArgs, /Authorization: Bearer/)
+  assert.match(curlArgs, /X-Hub-Signature-256: sha256=/)
+  assert.ok(curlArgs.includes(webhookUrl))
   assert.ok(!output.includes(STUB_SECRET))
 })
 
-test('integration: missing URL or secret logs notice and exits 0', () => {
+test('integration: missing URL or secret fails loudly', () => {
   const missingUrl = runForwarder({
     body: 'Reviewer ok',
     state: 'COMMENTED',
     webhookUrl: '',
   })
-  assert.equal(missingUrl.code, 0)
-  assert.match(missingUrl.output, /notice/i)
+  assert.notEqual(missingUrl.code, 0)
+  assert.match(missingUrl.output, /::error::/)
 
   const missingSecret = runForwarder({
     body: 'Reviewer ok',
     state: 'COMMENTED',
     secret: '',
   })
-  assert.equal(missingSecret.code, 0)
-  assert.match(missingSecret.output, /notice/i)
+  assert.notEqual(missingSecret.code, 0)
+  assert.match(missingSecret.output, /::error::/)
+})
+
+test('integration: webhook 401 fails with clear message', () => {
+  const { code, output } = runForwarder({ body: 'Reviewer ok', state: 'COMMENTED', scenario: '401' })
+  assert.notEqual(code, 0)
+  assert.match(output, /::error::.*HTTP 401/)
+  assert.match(output, /CODER_REVIEW_WEBHOOK_SECRET/)
+})
+
+test('integration: webhook 403 and 500 fail loudly', () => {
+  const forbidden = runForwarder({ body: 'Reviewer ok', state: 'COMMENTED', scenario: '403' })
+  assert.notEqual(forbidden.code, 0)
+  assert.match(forbidden.output, /::error::.*HTTP 403/)
+
+  const server = runForwarder({ body: 'Reviewer ok', state: 'COMMENTED', scenario: '500' })
+  assert.notEqual(server.code, 0)
+  assert.match(server.output, /::error::.*HTTP 500/)
+})
+
+test('integration: curl transport failure fails loudly', () => {
+  const { code, output } = runForwarder({ body: 'Reviewer ok', state: 'COMMENTED', scenario: 'netfail' })
+  assert.notEqual(code, 0)
+  assert.match(output, /::error::.*curl exit/)
+})
+
+test('forwarder curl POST includes transient retry flags (review-gate parity)', () => {
+  const script = runScript()
+  assert.match(script, /--retry 2\b/)
+  assert.match(script, /--retry-delay 5\b/)
+  assert.match(script, /--retry-connrefused\b/)
 })

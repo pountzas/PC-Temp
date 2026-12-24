@@ -24,10 +24,13 @@ describe("ci.yml triggers", () => {
     expect(push?.[1]).toMatch(/branches:\s*\[dev\]/);
   });
 
-  it("runs the review gate contract test on windows-latest", () => {
-    expect(workflow).toMatch(/name: Review gate contract/);
+  it("runs workflow contract tests on windows-latest", () => {
+    expect(workflow).toMatch(/name: Workflow contract tests/);
     expect(workflow).toMatch(
       /node --test \.github\/workflows\/review-gate\.yml\.test\.mjs/,
+    );
+    expect(workflow).toMatch(
+      /node --test \.github\/workflows\/reviewer-verdict-forwarder\.yml\.test\.mjs/,
     );
   });
 });
