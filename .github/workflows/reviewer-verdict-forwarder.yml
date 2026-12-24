@@ -1,0 +1,168 @@
+# Forwards only real Reviewer verdicts to Coder's webhook (pull_request_review).
+# Empty-body COMMENTED thread replies and other noise exit 0 without POSTing.
+#
+# pull_request_review workflows are registered from the repository default branch
+# (main here), so forwarding is live only after promotion to main. Until then,
+# Coder's listener keeps waking on every review event from GitHub.
+name: Reviewer verdict forwarder
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Forward verdict review
+        env:
+          CODER_REVIEW_WEBHOOK_SECRET: ${{ secrets.CODER_REVIEW_WEBHOOK_SECRET }}
+          WEBHOOK_URL: ${{ vars.CODER_REVIEW_WEBHOOK_URL }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_ID: ${{ github.event.review.id }}
+          REVIEW_STATE: ${{ github.event.review.state }}
+          HEAD_SHA: ${{ github.event.review.commit_id }}
+          REVIEW_BODY_JSON: ${{ toJson(github.event.review.body) }}
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          helper_py="$(mktemp)"
+          trap 'rm -f "$helper_py"' EXIT
+          python3 -c 'import sys, textwrap; sys.stdout.write(textwrap.dedent(sys.stdin.read()))' > "$helper_py" <<'PY'
+          import json
+          import os
+          import sys
+
+          VERDICT_MARKDOWN = frozenset("*_`")
+
+
+          def first_nonempty_line(body):
+              for line in (body or "").splitlines():
+                  stripped = line.strip()
+                  if stripped:
+                      return stripped
+              return ""
+
+
+          def should_forward(body, state):
+              normalized_state = (state or "").strip().lower()
+              if normalized_state in {"approved", "changes_requested"}:
+                  return True
+
+              first = first_nonempty_line(body)
+              if not first:
+                  return False
+              if first.startswith("Reviewer"):
+                  return True
+
+              normalized = first.lower()
+              for ch in VERDICT_MARKDOWN:
+                  normalized = normalized.replace(ch, "")
+              return normalized.startswith("verdict:")
+
+
+          def main():
+              try:
+                  body = json.loads(os.environ.get("REVIEW_BODY_JSON") or "null")
+              except json.JSONDecodeError:
+                  body = os.environ.get("REVIEW_BODY_JSON") or ""
+              if body is None:
+                  body = ""
+
+              state = os.environ.get("REVIEW_STATE") or ""
+              if not should_forward(body, state):
+                  print("skip not a forwardable review verdict")
+                  return 0
+
+              secret = (os.environ.get("CODER_REVIEW_WEBHOOK_SECRET") or "").strip()
+              url = (os.environ.get("WEBHOOK_URL") or "").strip()
+              if not secret or not url:
+                  print("::notice::Coder review webhook URL or secret is not configured; skipping POST")
+                  return 0
+
+              repo = os.environ.get("REPO") or ""
+              pr = int(os.environ.get("PR_NUMBER") or "0")
+              review_id = int(os.environ.get("REVIEW_ID") or "0")
+              head_sha = os.environ.get("HEAD_SHA") or ""
+
+              payload = {
+                  "repo": repo,
+                  "pr": pr,
+                  "review_id": review_id,
+                  "state": state,
+                  "head_sha": head_sha,
+              }
+              body_path = os.environ.get("FORWARD_BODY_FILE") or ""
+              if not body_path:
+                  raise SystemExit("FORWARD_BODY_FILE is required when posting")
+              with open(body_path, "wb") as handle:
+                  handle.write(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+              print(json.dumps(payload, separators=(",", ":")))
+              return 0
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          PY
+
+          body_file="$(mktemp)"
+          trap 'rm -f "$helper_py" "$body_file"' EXIT
+          export FORWARD_BODY_FILE="$body_file"
+
+          py_rc=0
+          verdict="$(python3 "$helper_py")" || py_rc=$?
+          printf '%s\n' "$verdict"
+          if [ "$py_rc" -ne 0 ]; then
+            exit "$py_rc"
+          fi
+
+          if [ ! -s "$body_file" ]; then
+            exit 0
+          fi
+
+          secret="${CODER_REVIEW_WEBHOOK_SECRET:-}"
+          url="${WEBHOOK_URL:-}"
+          if [ -z "$secret" ] || [ -z "$url" ]; then
+            echo "::notice::Coder review webhook URL or secret is not configured; skipping POST"
+            exit 0
+          fi
+
+          resp_file="$(mktemp)"
+          trap 'rm -f "$helper_py" "$body_file" "$resp_file"' EXIT
+
+          curl_rc=0
+          http_code="$(curl --max-time 30 -sS \
+            --retry 2 --retry-delay 5 --retry-connrefused \
+            -o "$resp_file" \
+            -w '%{http_code}' \
+            -X POST \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${secret}" \
+            --data-binary @"$body_file" \
+            "$url")" || curl_rc=$?
+
+          if [ "$curl_rc" -ne 0 ]; then
+            echo "::error::Coder review webhook POST failed (curl exit ${curl_rc})"
+            exit 1
+          fi
+
+          case "$http_code" in
+            2??)
+              cat "$resp_file"
+              echo
+              ;;
+            *)
+              echo "::error::Coder review webhook returned HTTP ${http_code}"
+              cat "$resp_file"
+              echo
+              exit 1
+              ;;
+          esac
