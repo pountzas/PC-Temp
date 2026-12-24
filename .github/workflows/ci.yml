@@ -69,11 +69,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Review gate contract
+      - name: Workflow contract tests
         shell: bash
         env:
           PYTHON: ${{ steps.setup-python.outputs.python-path }}
-        run: node --test .github/workflows/review-gate.yml.test.mjs
+        run: |
+          node --test .github/workflows/review-gate.yml.test.mjs
+          node --test .github/workflows/reviewer-verdict-forwarder.yml.test.mjs
 
       - name: Cargo tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
